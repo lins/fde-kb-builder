@@ -25,3 +25,20 @@ npm run build -- "D:\WorkSpace\ReverseKB" --out "D:\Releases\reverse-kb" --tar
 ```
 
 产出的成品目录或 `.tar.gz` 压缩包可直接分发给 FDE 团队，在 DeepSeek Harness「FDE 知识库」插件中一键导入即可离线浏览与问答。
+
+## 配套预处理 Skill：`fde-kb-prep`
+
+仓库内置标准 Agent Skill（`skills/fde-kb-prep/`），用于在调用 `fde-kb-builder` 之前完成 Markdown 知识库的自动体检、安全修复、目录噪声隔离与 `kb.manifest.json` / CI 脚手架初始化：
+
+```bash
+# 1. 全量语法、断链、VitePress/Mermaid/Shiki 体检
+python skills/fde-kb-prep/scripts/kb_audit.py "<kb-dir>"
+
+# 2. 安全机械项自动修复（BOM、表格行内代码管道符、Shiki 语言别名）
+python skills/fde-kb-prep/scripts/kb_audit.py "<kb-dir>" --fix-safe
+
+# 3. 生成 kb.manifest.json / .gitignore / GitHub Actions 流水线
+python skills/fde-kb-prep/scripts/kb_init.py "<kb-dir>" --id mykb --name "我的知识库" --write-gitignore --write-ci --dry-run
+```
+
+将 `skills/fde-kb-prep/` 复制到 `~/.agents/skills/fde-kb-prep/` 后，可在 Antigravity / Claude Code / Codex 等 Agent 中全局自动发现并调用。

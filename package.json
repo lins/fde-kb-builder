@@ -1,6 +1,6 @@
 {
   "name": "fde-kb-builder",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "description": "FDE 知识库独立构建与发布工具（运行于作者机 / 公司 CI）：将 Markdown 知识库编译打包为自包含 KB Pack（VitePress 静态站 + RAG 语义索引 + 清洗后原文 + .tar.gz 离线发布包）。",
   "type": "module",
   "bin": {

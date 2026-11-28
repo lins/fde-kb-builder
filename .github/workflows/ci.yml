@@ -20,26 +20,13 @@ jobs:
           cache: "pnpm"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
-      - name: Smoke build synthetic KB Pack
+      - name: Test fde-kb-prep skill scripts & smoke build
         run: |
-          mkdir -p /tmp/sample-kb/01-intro
-          cat > /tmp/sample-kb/kb.manifest.json <<'EOF'
-          {
-            "id": "sample",
-            "name": "Sample FDE KB",
-            "shortName": "Sample",
-            "version": "1.0.0",
-            "description": "CI smoke test pack",
-            "icon": "book",
-            "accent": "blue"
-          }
-          EOF
+          mkdir -p /tmp/sample-kb/01-intro /tmp/sample-kb/scratch-notes
+          echo "# draft" > /tmp/sample-kb/scratch-notes/tmp.md
           cat > /tmp/sample-kb/01-intro/01-hello.md <<'EOF'
           ---
           title: Hello DPI
-          创建日期: 2026-11-29
-          章节: 01-intro
-          序号: 01
           难度: 入门
           标签: [DPI, FDE, 测试]
           ---
@@ -48,11 +35,23 @@ jobs:
           ## 概述
           CI smoke test document with `tshark` and Mermaid.
 
+          | Cmd | Desc |
+          | --- | --- |
+          | `cat /proc/<pid> | grep vm` | pipe test |
+
+          ```objectivec
+          @interface Foo
+          ```
+
           ```mermaid
           graph LR
-            A["Client (PQC)"] --> B["DPI Probe"]
+            A["Client (PQC)"] --> DB[(DPI 数据库)]
           ```
           EOF
+          python3 skills/fde-kb-prep/scripts/kb_init.py /tmp/sample-kb \
+            --id sample --name "Sample FDE KB" --short-name "Sample" \
+            --icon book --accent blue --write-gitignore
+          python3 skills/fde-kb-prep/scripts/kb_audit.py /tmp/sample-kb --fix-safe --strict
           node bin/fde-kb-build.mjs /tmp/sample-kb --tar
           test -f /tmp/sample-kb/dist/pack/kb.manifest.json
           test -f /tmp/sample-kb/dist/pack/site/index.html
