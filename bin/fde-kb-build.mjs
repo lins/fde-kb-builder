@@ -27,6 +27,8 @@ const BUILDER_ROOT = path.resolve(__dirname, "..");
 const DEFAULT_EXCLUDE_DIRS = new Set([
   ".obsidian",
   ".git",
+  ".agents",
+  ".claude",
   "归档",
   "tools",
   "dist",
@@ -111,7 +113,7 @@ function chunkDocument(manifest, docMeta, body) {
   };
 
   for (const line of lines) {
-    const fm = line.match(/^(`{3,}|~{3,})/);
+    const fm = line.match(/^\s*(`{3,}|~{3,})/);
     if (fm) {
       if (!inFence) {
         inFence = true;
@@ -173,15 +175,22 @@ function sanitizeForVitePress(raw) {
   let fenceLen = 0;
 
   for (const line of lines) {
-    const m = line.match(/^(`{3,}|~{3,})(.*)$/);
+    const m = line.match(/^(\s*)(`{3,}|~{3,})(.*)$/);
     if (!inFence) {
       if (m) {
         inFence = true;
-        fenceChar = m[1][0];
-        fenceLen = m[1].length;
-        const lang = m[2].trim();
-        if (lang && /^(suricata|snort|cisco|huawei|h3c|bpf|wireshark|pcap|yara|zeek|protobuf)$/i.test(lang)) {
-          out.push(`${m[1]}text`);
+        const indent = m[1];
+        const fence = m[2];
+        fenceChar = fence[0];
+        fenceLen = fence.length;
+        const lang = m[3].trim();
+        if (lang && /^objectivec$/i.test(lang)) {
+          out.push(`${indent}${fence}objc`);
+        } else if (
+          lang &&
+          /^(suricata|snort|cisco|huawei|h3c|bpf|wireshark|pcap|yara|zeek|protobuf|gdb|lldb|smali)$/i.test(lang)
+        ) {
+          out.push(`${indent}${fence}text`);
         } else {
           out.push(line);
         }
@@ -207,7 +216,7 @@ function sanitizeForVitePress(raw) {
         .join("");
       out.push(safe);
     } else {
-      if (m && m[1][0] === fenceChar && m[1].length >= fenceLen && m[2].trim() === "") {
+      if (m && m[2][0] === fenceChar && m[2].length >= fenceLen && m[3].trim() === "") {
         inFence = false;
       }
       out.push(line);
