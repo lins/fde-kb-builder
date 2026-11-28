@@ -1,0 +1,21 @@
+{
+  "name": "fde-kb-builder",
+  "version": "0.1.0",
+  "description": "FDE 知识库独立构建与发布工具（运行于作者机 / 公司 CI）：将 Markdown 知识库编译打包为自包含 KB Pack（VitePress 静态站 + RAG 语义索引 + 清洗后原文 + .tar.gz 离线发布包）。",
+  "type": "module",
+  "bin": {
+    "fde-kb-build": "./bin/fde-kb-build.mjs"
+  },
+  "scripts": {
+    "build": "node bin/fde-kb-build.mjs"
+  },
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "dependencies": {
+    "mermaid": "^11.4.1",
+    "vitepress": "^1.6.3",
+    "vitepress-plugin-mermaid": "^2.0.17"
+  },
+  "license": "MIT"
+}

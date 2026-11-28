@@ -1,0 +1,61 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "pnpm"
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Smoke build synthetic KB Pack
+        run: |
+          mkdir -p /tmp/sample-kb/01-intro
+          cat > /tmp/sample-kb/kb.manifest.json <<'EOF'
+          {
+            "id": "sample",
+            "name": "Sample FDE KB",
+            "shortName": "Sample",
+            "version": "1.0.0",
+            "description": "CI smoke test pack",
+            "icon": "book",
+            "accent": "blue"
+          }
+          EOF
+          cat > /tmp/sample-kb/01-intro/01-hello.md <<'EOF'
+          ---
+          title: Hello DPI
+          创建日期: 2026-11-29
+          章节: 01-intro
+          序号: 01
+          难度: 入门
+          标签: [DPI, FDE, 测试]
+          ---
+          # Hello DPI
+
+          ## 概述
+          CI smoke test document with `tshark` and Mermaid.
+
+          ```mermaid
+          graph LR
+            A["Client (PQC)"] --> B["DPI Probe"]
+          ```
+          EOF
+          node bin/fde-kb-build.mjs /tmp/sample-kb --tar
+          test -f /tmp/sample-kb/dist/pack/kb.manifest.json
+          test -f /tmp/sample-kb/dist/pack/site/index.html
+          test -f /tmp/sample-kb/dist/pack/rag/chunks.jsonl
+          test -f /tmp/sample-kb/dist/pack/rag/docs/01-intro/01-hello.md
+          test -f /tmp/sample-kb/dist/sample-kb-v1.0.0.tar.gz
