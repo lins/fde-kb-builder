@@ -2,14 +2,17 @@
 
 FDE 知识库**独立构建与发布工具**（运行于文档作者本机或公司 CI/CD 流水线，与消费端插件 `dsh-plugin-fde-kb` 彻底解耦）。
 
-## 用法
+## 快速开始
 
 ```bash
-# 编译并生成自包含成品目录 + .tar.gz 离线发布包
-npm run build -- "D:\WorkSpace\DPI" --tar
+# 1. 安装依赖（推荐 pnpm，也支持 npm install）
+pnpm install --frozen-lockfile
 
-# 指定自定义输出目录
-npm run build -- "D:\WorkSpace\ReverseKB" --out "D:\Releases\reverse-kb" --tar
+# 2. 编译并生成自包含成品目录 + .tar.gz 离线发布包
+npm run build -- "/path/to/your-kb" --tar
+
+# 3. 指定自定义输出目录
+npm run build -- "/path/to/your-kb" --out "/path/to/releases/your-kb" --tar
 ```
 
 ## 标准成品包结构（KB Pack v1）

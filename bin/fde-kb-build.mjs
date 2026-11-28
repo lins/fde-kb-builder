@@ -498,9 +498,10 @@ export default {
     fs.writeFileSync(path.join(stageRoot, ".vitepress", "theme", "custom.css"), customCss, "utf8");
 
     const sidebar = buildSidebar(docs);
+    const overviewDoc = docs.find((d) => !d.rel.includes("/") && d.rel.toLowerCase() !== "readme.md");
     const navItems = [
       { text: "首页", link: "/" },
-      ...(docs.some((d) => d.rel === "DPI知识库综述.md") ? [{ text: "全景综述", link: "/DPI知识库综述" }] : []),
+      ...(overviewDoc ? [{ text: overviewDoc.title || "全景综述", link: "/" + overviewDoc.rel.replace(/\.md$/i, "") }] : []),
       ...(chapters[0] ? [{ text: "开始学习", link: "/" + chapters[0].firstDoc.replace(/\.md$/i, "") }] : []),
     ];
     const configJs = `import { defineConfig } from "vitepress";
@@ -529,13 +530,24 @@ export default withMermaid(defineConfig({
     fs.writeFileSync(path.join(stageRoot, ".vitepress", "config.mjs"), configJs, "utf8");
 
     console.log(`[fde-kb-builder] Compiling VitePress site -> ${siteOutDir}...`);
-    const vpBin = path.join(BUILDER_ROOT, "node_modules", ".bin", process.platform === "win32" ? "vitepress.cmd" : "vitepress");
-    const res = spawnSync(vpBin, ["build", stageRoot], {
-      cwd: BUILDER_ROOT,
-      stdio: "inherit",
-      shell: process.platform === "win32",
-      env: { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096" },
-    });
+    const vpEntry = path.join(BUILDER_ROOT, "node_modules", "vitepress", "bin", "vitepress.js");
+    const vpEnv = { ...process.env, NODE_OPTIONS: "--max-old-space-size=4096" };
+    const res = fs.existsSync(vpEntry)
+      ? spawnSync(process.execPath, [vpEntry, "build", stageRoot], {
+          cwd: BUILDER_ROOT,
+          stdio: "inherit",
+          env: vpEnv,
+        })
+      : spawnSync(
+          path.join(BUILDER_ROOT, "node_modules", ".bin", process.platform === "win32" ? "vitepress.cmd" : "vitepress"),
+          ["build", stageRoot],
+          {
+            cwd: BUILDER_ROOT,
+            stdio: "inherit",
+            shell: process.platform === "win32",
+            env: vpEnv,
+          }
+        );
     if (res.status !== 0) throw new Error(`VitePress build failed with exit code ${res.status}`);
   }
 

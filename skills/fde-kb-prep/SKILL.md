@@ -22,8 +22,8 @@ into a clean, zero-warning FDE KB Pack ready for `fde-kb-builder` and
 
 ## Prerequisites & Conventions
 
-- Local builder CLI default path: `D:\WorkSpace\fde-kb-builder\bin\fde-kb-build.mjs`
-  (or the `fde-kb-builder` repository in the user's workspace).
+- Builder CLI path: `<fde-kb-builder>/bin/fde-kb-build.mjs`
+  (locate `fde-kb-builder` in the user's workspace or via `$FDE_KB_BUILDER_DIR`).
 - Reference specifications (load only when needed):
   - Manifest & plugin visual schema: [manifest-schema.md](./references/manifest-schema.md)
   - VitePress / Vue SFC / Mermaid / Shiki pitfalls: [vitepress-pitfalls.md](./references/vitepress-pitfalls.md)
