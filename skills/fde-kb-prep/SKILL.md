@@ -51,16 +51,24 @@ Inspect the report for:
 
 ---
 
-## Step 2: Apply Safe Mechanical Auto-Fixes
+## Step 2: Apply Safe Mechanical & Mermaid Pre-Render Auto-Fixes
 
-If `kb_audit.py` reports safe mechanical issues (`utf8_bom`,
-`table_unescaped_pipe_in_code`, or known Shiki aliases like `objectivec` → `objc`),
-preview first and then apply:
+> **CRITICAL**: `vitepress-plugin-mermaid` only URL-encodes Mermaid source into `<Mermaid graph="...">` at build time and does **not** parse diagrams until the browser mounts them. Always run real Mermaid 11.x grammar validation (`mermaid_check.mjs`) before building!
+
+Preview and apply safe mechanical + Mermaid 11 fixes:
 
 ```bash
+# 1. Preview Markdown + Mermaid 11 auto-fixes
 python "<skill_dir>/scripts/kb_audit.py" "<kb_dir>" --fix-safe --dry-run
+
+# 2. Apply safe fixes (BOM, table code |, Shiki aliases, and verified Mermaid 11 fixes)
 python "<skill_dir>/scripts/kb_audit.py" "<kb_dir>" --fix-safe
+
+# 3. Standalone real Mermaid 11.x pre-render gate (runs exact fde-kb-builder Mermaid parser in Node)
+node "<skill_dir>/scripts/mermaid_check.mjs" "<kb_dir>" --fix-safe --strict
 ```
+
+`mermaid_check.mjs --fix-safe` only writes back repairs that pass `mermaid.parse()` after fixing (covers unquoted `subgraph` CJK/ASCII punctuation, `{...}`/`[...]` ASCII parens & pipes, `|...|` edge parens/braces, inner double quotes, and missing `style` keywords).
 
 ---
 

@@ -13,7 +13,8 @@ fde-kb-prep/
 ├── SKILL.md                          # Agent 读取的 6 步标准 SOP（含 frontmatter 触发条件）
 ├── README.md                         # 本使用说明（面向开发者与团队成员）
 ├── scripts/
-│   ├── kb_audit.py                   # 零依赖 Python 体检 + --fix-safe 安全修复脚本
+│   ├── kb_audit.py                   # 零依赖 Python 体检 + --fix-safe 安全修复脚本（自动联动 mermaid_check.mjs）
+│   ├── mermaid_check.mjs             # 纯 Node 真实 Mermaid 11.x 语法预检与自动修复器（零浏览器依赖）
 │   └── kb_init.py                    # 一键生成 kb.manifest.json / .gitignore / ci-release.yml
 └── references/
     ├── manifest-schema.md            # kb.manifest.json 字段与插件图标/配色规范
@@ -88,7 +89,24 @@ python scripts/kb_audit.py "/path/to/your-kb" --json
 | **P2 提示** | UTF-8 BOM | **自动移除 BOM** |
 | **P2 提示** | 缺少 H1、无语言标注代码块统计、Frontmatter 覆盖率、标题跳级统计 | 汇总统计 |
 
-### 2. `scripts/kb_init.py` — 脚手架初始化
+### 2. `scripts/mermaid_check.mjs` — 真实 Mermaid 11.x 渲染预检与自动修复
+
+> **为什么必须单独预检 Mermaid**：`vitepress-plugin-mermaid` 在 `vitepress build` 阶段只把 Mermaid 源码 URL 编码塞进 Vue 组件，**构建期完全不解析语法**，坏图会直接打包进站点并在浏览器异步渲染时弹出红框或空白。
+
+`mermaid_check.mjs` 直接在 Node.js 中加载 `fde-kb-builder` 同版本 `mermaid`（无需安装 Chrome/Playwright），几秒内用真实语法解析器扫描全库全部图表，并可对 5 类高频坏图执行**修复后二次 `mermaid.parse()` 校验**才落盘：
+
+```bash
+# 全库真实 Mermaid 11.x 语法预检（任意坏图返回退出码 1）
+node scripts/mermaid_check.mjs "/path/to/your-kb" --strict
+
+# 预览可自动修复的坏图（不改动原文件）
+node scripts/mermaid_check.mjs "/path/to/your-kb" --fix-safe --dry-run
+
+# 自动修复并二次验证通过后写回原文件
+node scripts/mermaid_check.mjs "/path/to/your-kb" --fix-safe --strict
+```
+
+### 3. `scripts/kb_init.py` — 脚手架初始化
 
 ```bash
 python scripts/kb_init.py "/path/to/your-kb" \

@@ -44,14 +44,23 @@ jobs:
           ```
 
           ```mermaid
-          graph LR
-            A["Client (PQC)"] --> DB[(DPI 数据库)]
+          graph TD
+            subgraph 数据面服务（高性能要求）
+              A[Hello<br/>"Check"] -->|/c/{id}/o| B{Message Type == 0xFF (G-PDU)?}
+              B -->|到达链尾 (0x00)| C{E | S | PN 位是否置 1?}
+              C --> DB[(DPI 数据库)]
+            end
+            A fill:#eff6ff,stroke:#2563eb
           ```
           EOF
           python3 skills/fde-kb-prep/scripts/kb_init.py /tmp/sample-kb \
             --id sample --name "Sample FDE KB" --short-name "Sample" \
             --icon book --accent blue --write-gitignore
+          # Confirm broken Mermaid is caught before fix
+          ! node skills/fde-kb-prep/scripts/mermaid_check.mjs /tmp/sample-kb --strict
+          # Auto-fix all 5 Mermaid classes + table pipe + objectivec alias, then gate strictly
           python3 skills/fde-kb-prep/scripts/kb_audit.py /tmp/sample-kb --fix-safe --strict
+          node skills/fde-kb-prep/scripts/mermaid_check.mjs /tmp/sample-kb --strict
           node bin/fde-kb-build.mjs /tmp/sample-kb --tar
           test -f /tmp/sample-kb/dist/pack/kb.manifest.json
           test -f /tmp/sample-kb/dist/pack/site/index.html

@@ -20,6 +20,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { validateMermaidInKb } from "../skills/fde-kb-prep/scripts/mermaid_check.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUILDER_ROOT = path.resolve(__dirname, "..");
@@ -307,9 +308,26 @@ ${featureBlocks
 `;
 }
 
-export function buildPack(sourceDirInput, { outDir: customOutDir, createTar = false, indexOnly = false } = {}) {
+export async function buildPack(
+  sourceDirInput,
+  { outDir: customOutDir, createTar = false, indexOnly = false, skipMermaidCheck = false } = {}
+) {
   const sourceDir = path.resolve(sourceDirInput);
   if (!fs.existsSync(sourceDir)) throw new Error(`Source KB directory not found: ${sourceDir}`);
+
+  if (!indexOnly && !skipMermaidCheck) {
+    console.log(`[fde-kb-builder] Pre-validating Mermaid diagrams with real Mermaid parser...`);
+    const mmd = await validateMermaidInKb(sourceDir, { builderDir: BUILDER_ROOT });
+    if (mmd.failures.length > 0) {
+      for (const fl of mmd.failures.slice(0, 20)) {
+        console.error(`  [MERMAID FAIL] ${fl.rel}:${fl.line} | ${fl.error}`);
+      }
+      throw new Error(
+        `Mermaid syntax validation failed (${mmd.failures.length}/${mmd.total} broken diagram(s)). Run "node skills/fde-kb-prep/scripts/mermaid_check.mjs <kb-dir> --fix-safe" to repair before building, or pass --skip-mermaid-check.`
+      );
+    }
+    console.log(`[fde-kb-builder] Mermaid check passed (${mmd.total}/${mmd.total} diagrams valid)`);
+  }
 
   const manifestPath = path.join(sourceDir, "kb.manifest.json");
   const baseName = path.basename(sourceDir);
@@ -570,6 +588,7 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
   let outDir = null;
   let createTar = false;
   let indexOnly = false;
+  let skipMermaidCheck = false;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--out" && args[i + 1]) {
       outDir = args[++i];
@@ -577,13 +596,15 @@ if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.me
       createTar = true;
     } else if (args[i] === "--index-only") {
       indexOnly = true;
+    } else if (args[i] === "--skip-mermaid-check") {
+      skipMermaidCheck = true;
     } else if (!args[i].startsWith("-")) {
       sourceDir = args[i];
     }
   }
   if (!sourceDir) {
-    console.error("Usage: node bin/fde-kb-build.mjs <kb-source-dir> [--out <pack-dir>] [--tar] [--index-only]");
+    console.error("Usage: node bin/fde-kb-build.mjs <kb-source-dir> [--out <pack-dir>] [--tar] [--index-only] [--skip-mermaid-check]");
     process.exit(1);
   }
-  buildPack(sourceDir, { outDir, createTar, indexOnly });
+  await buildPack(sourceDir, { outDir, createTar, indexOnly, skipMermaidCheck });
 }

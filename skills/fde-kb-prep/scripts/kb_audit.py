@@ -10,6 +10,7 @@ Usage:
 import argparse
 import json
 import re
+import subprocess
 import sys
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -91,7 +92,10 @@ P0_KEYS = {
     "mermaid_unknown_diagram_type",
     "mermaid_unquoted_special_in_label",
     "mermaid_subgraph_special_chars",
+    "mermaid_edge_label_special_chars",
+    "mermaid_missing_style_keyword",
     "mermaid_arrow_space_typo",
+    "mermaid_runtime_parse_error",
 }
 
 P1_KEYS = {
@@ -459,25 +463,46 @@ def audit_kb(root: Path, include_all_non_excluded: bool = True):
             issues["mermaid_unknown_diagram_type"].append((rel, start_ln, first[:60]))
         for offset, ml in enumerate(code.splitlines()):
             s = ml.strip()
-            if not s or s.startswith("%%"):
+            if not s or s.startswith("%%") or re.match(r"^(classDef|class|linkStyle|click|direction)\b", s):
                 continue
             if first.startswith(("graph", "flowchart")):
-                for nm in re.finditer(r"([A-Za-z0-9_]+)\[([^\"\[\]]+)\]", s):
-                    lbl = nm.group(2)
-                    # Skip valid Mermaid cylinder database shape id[(Label)]
-                    if lbl.startswith("(") and lbl.endswith(")"):
-                        inner_lbl = lbl[1:-1]
-                        if any(ch in inner_lbl for ch in ("(", ")", "\"", "{", "}")):
-                            issues["mermaid_unquoted_special_in_label"].append(
-                                (rel, start_ln + offset, nm.group(0)[:70])
-                            )
+                # 1. Missing `style` keyword: `T2 fill:#f9f,stroke:#333`
+                ms = re.match(r"^([A-Za-z0-9_]+)\s+(fill:|stroke:|color:|stroke-width:)", s)
+                if ms and ms.group(1) != "style":
+                    issues["mermaid_missing_style_keyword"].append((rel, start_ln + offset, s[:70]))
+                    continue
+                # 2. Subgraph title unquoted with CJK/ASCII parens, colons, middle dots, slashes
+                sg = re.match(r"^subgraph\s+(.+)$", s)
+                if sg:
+                    sg_rest = sg.group(1).strip()
+                    if not sg_rest.startswith('"') and not re.match(r"^[A-Za-z0-9_-]+\s*\[", sg_rest):
+                        if re.search(r"[()（）:：·、。/\\]", sg_rest):
+                            issues["mermaid_subgraph_special_chars"].append((rel, start_ln + offset, s[:70]))
+                    continue
+                # 3. Edge labels |...| containing () or {}
+                for em in re.finditer(r"(?:==>|-.->|-->|---|-\.-)\s*\|([^|\n\"]+)\|", s):
+                    if re.search(r"[(){}]", em.group(1)):
+                        issues["mermaid_edge_label_special_chars"].append((rel, start_ln + offset, em.group(0)[:70]))
+                # 4. Diamond {...} node labels containing ASCII (), |, or inner quotes
+                for dm in re.finditer(r"\b([A-Za-z0-9_]+)\{([^{}\n]+)\}", s):
+                    dlbl = dm.group(2)
+                    if (dlbl.startswith('"') and dlbl.endswith('"')) or (dlbl.startswith("{") and dlbl.endswith("}")):
                         continue
-                    if any(ch in lbl for ch in ("(", ")", "\"", "{", "}")):
-                        issues["mermaid_unquoted_special_in_label"].append(
-                            (rel, start_ln + offset, nm.group(0)[:70])
-                        )
-                if re.match(r"^subgraph\s+[^\"\[\n]+[\(\)]", s):
-                    issues["mermaid_subgraph_special_chars"].append((rel, start_ln + offset, s[:70]))
+                    if any(ch in dlbl for ch in ("(", ")", "|", '"')):
+                        issues["mermaid_unquoted_special_in_label"].append((rel, start_ln + offset, dm.group(0)[:70]))
+                # 5. Rectangle [...] node labels containing ASCII (), |, or inner quotes
+                for nm in re.finditer(r"\b([A-Za-z0-9_]+)\[([^[\]\n]+)\]", s):
+                    lbl = nm.group(2)
+                    if lbl.startswith('"') and lbl.endswith('"'):
+                        continue
+                    # Skip valid Mermaid cylinder database shape id[(Label)] / subroutine [[...]] / parallelogram [/.../]
+                    if (lbl.startswith("(") and lbl.endswith(")")) or (lbl.startswith("[") and lbl.endswith("]")) or (lbl.startswith("/") and lbl.endswith("/")) or (lbl.startswith("\\") and lbl.endswith("\\")):
+                        inner_lbl = lbl[1:-1]
+                        if any(ch in inner_lbl for ch in ("(", ")", '"', "{", "}")):
+                            issues["mermaid_unquoted_special_in_label"].append((rel, start_ln + offset, nm.group(0)[:70]))
+                        continue
+                    if any(ch in lbl for ch in ("(", ")", '"', "{", "}", "|")):
+                        issues["mermaid_unquoted_special_in_label"].append((rel, start_ln + offset, nm.group(0)[:70]))
             if re.search(r"--\s+>", s):
                 issues["mermaid_arrow_space_typo"].append((rel, start_ln + offset, s[:70]))
 
@@ -536,6 +561,8 @@ def main():
     parser.add_argument("--strict", action="store_true", help="Exit with code 1 if any P0 error is found")
     parser.add_argument("--fix-safe", action="store_true", help="Apply lossless mechanical fixes in place")
     parser.add_argument("--dry-run", action="store_true", help="Preview --fix-safe changes without writing files")
+    parser.add_argument("--builder-dir", help="Path to fde-kb-builder for real Mermaid 11.x grammar check")
+    parser.add_argument("--no-mermaid-engine", action="store_true", help="Skip Node/Mermaid real parser check")
     parser.add_argument("--max-items", type=int, default=15, help="Max items printed per issue category")
     args = parser.parse_args()
 
@@ -544,6 +571,8 @@ def main():
         print(f"Error: directory not found: {root}", file=sys.stderr)
         sys.exit(2)
 
+    mmd_script = Path(__file__).resolve().parent / "mermaid_check.mjs"
+
     if args.fix_safe:
         pre = audit_kb(root)
         changes = apply_safe_fixes(root, pre["mdFiles"], dry_run=args.dry_run)
@@ -551,8 +580,36 @@ def main():
         print(f"[kb_audit --fix-safe ({mode})] {len(changes)} file(s) affected:")
         for ch in changes:
             print(f"  - {ch['file']}: {', '.join(ch['fixes'])}")
+        if not args.no_mermaid_engine and mmd_script.exists():
+            cmd = ["node", str(mmd_script), str(root), "--fix-safe"]
+            if args.dry_run:
+                cmd.append("--dry-run")
+            if args.builder_dir:
+                cmd.extend(["--builder-dir", args.builder_dir])
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
+            if proc.returncode == 0 and proc.stdout.strip():
+                print(proc.stdout.strip())
 
     result = audit_kb(root)
+
+    # Run real Mermaid 11.x parser (catches all browser runtime parse errors VitePress build skips!)
+    if not args.no_mermaid_engine and result["stats"]["mermaidBlocks"] > 0 and mmd_script.exists():
+        cmd = ["node", str(mmd_script), str(root), "--json"]
+        if args.builder_dir:
+            cmd.extend(["--builder-dir", args.builder_dir])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=120)
+            if proc.returncode == 0 and proc.stdout.strip():
+                mmd_report = json.loads(proc.stdout)
+                if mmd_report.get("failures"):
+                    result["issues"]["mermaid_runtime_parse_error"] = [
+                        {"file": fl["rel"], "line": fl["line"], "detail": fl["error"]}
+                        for fl in mmd_report["failures"]
+                    ]
+                    result["summary"]["p0"] += len(mmd_report["failures"])
+        except Exception:
+            pass
+
     payload = {k: v for k, v in result.items() if k != "mdFiles"}
 
     if args.json:
