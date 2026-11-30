@@ -1,0 +1,991 @@
+/**
+ * fde-kb-builder — DeepSeek Harness Browser Half (Pure Runtime, Zero Build Deps).
+ *
+ * Visual KB Authoring Workbench:
+ *  - Scan local Markdown KB directory (auto-strips Windows quotes + recent project chips)
+ *  - Run pure-Node Markdown / Link / Vue / Shiki / Mermaid 11 audit & one-click safe auto-fix
+ *  - Visually configure & save kb.manifest.json (nested or flat KB layout)
+ *  - Compile VitePress + RAG + UTF-8 PAX .tar.gz in background child process with live SSE logs
+ *  - One-click auto-import into local "FDE 知识库" plugin and jump straight to preview
+ */
+window.__ModuleLoader__.load({
+  id: "fde-kb-builder",
+  factory: (require) => {
+    const React = require("react");
+    const { useState, useEffect, useRef, useCallback, createElement: h } = React;
+
+    const PLUGIN_ID = "fde-kb-builder";
+    const PANEL_ID = "fde-kb-builder";
+    const NS = "fde-kb-builder";
+
+    const ZH_DICT = { panel: "KB 构建器" };
+    const EN_DICT = { panel: "KB Builder" };
+
+    const CSS = `
+.fkb-b-root {
+  height: 100%;
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-primary, #ffffff);
+  color: var(--text-primary, #111827);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+  overflow: hidden;
+}
+.dark .fkb-b-root, [data-theme="dark"] .fkb-b-root {
+  background: var(--bg-primary, #111318);
+  color: var(--text-primary, #f3f4f6);
+}
+.fkb-b-scroll { flex: 1; overflow-y: auto; padding: 26px 32px 48px; }
+.fkb-b-wrap { max-width: 1120px; margin: 0 auto; display: flex; flex-direction: column; gap: 18px; }
+.fkb-b-head { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; }
+.fkb-b-title { font-size: 21px; font-weight: 650; margin: 0; display: flex; align-items: center; gap: 10px; }
+.fkb-b-sub { font-size: 13px; color: var(--text-secondary, #6b7280); margin-top: 3px; }
+.fkb-b-badge {
+  font-size: 11px; font-weight: 600; padding: 2px 8px; border-radius: 999px;
+  background: rgba(37, 99, 235, 0.1); color: #2563eb;
+}
+.dark .fkb-b-badge { background: rgba(59, 130, 246, 0.2); color: #93c5fd; }
+.fkb-b-card {
+  border: 1px solid var(--border-color, #e5e7eb);
+  border-radius: 14px;
+  background: var(--bg-secondary, #ffffff);
+  padding: 18px 20px;
+}
+.dark .fkb-b-card, [data-theme="dark"] .fkb-b-card {
+  border-color: #262b36;
+  background: #171a22;
+}
+.fkb-b-card-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  margin-bottom: 14px; flex-wrap: wrap;
+}
+.fkb-b-card-title { font-size: 14.5px; font-weight: 650; margin: 0; display: flex; align-items: center; gap: 8px; }
+.fkb-b-row { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; }
+.fkb-b-input, .fkb-b-select, .fkb-b-textarea {
+  height: 36px; padding: 0 12px; border-radius: 9px;
+  border: 1px solid var(--border-color, #d1d5db);
+  background: var(--bg-primary, #ffffff); color: var(--text-primary, #111827);
+  font-size: 13px; outline: none; box-sizing: border-box;
+}
+.fkb-b-textarea { height: auto; padding: 8px 12px; min-height: 64px; font-family: inherit; resize: vertical; }
+.dark .fkb-b-input, .dark .fkb-b-select, .dark .fkb-b-textarea,
+[data-theme="dark"] .fkb-b-input, [data-theme="dark"] .fkb-b-select, [data-theme="dark"] .fkb-b-textarea {
+  border-color: #303746; background: #11141b; color: #f3f4f6;
+}
+.fkb-b-input:focus, .fkb-b-select:focus, .fkb-b-textarea:focus { border-color: #2563eb; }
+.fkb-b-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  height: 34px; padding: 0 14px; border-radius: 9px; border: 1px solid var(--border-color, #d1d5db);
+  background: var(--bg-primary, #ffffff); color: var(--text-primary, #374151);
+  font-size: 13px; font-weight: 500; cursor: pointer; transition: all 0.15s;
+}
+.dark .fkb-b-btn, [data-theme="dark"] .fkb-b-btn {
+  border-color: #303746; background: #1c202b; color: #e5e7eb;
+}
+.fkb-b-btn:hover:not(:disabled) { border-color: #60a5fa; color: #2563eb; }
+.fkb-b-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+.fkb-b-btn-primary {
+  background: #2563eb; border-color: #2563eb; color: #ffffff;
+}
+.fkb-b-btn-primary:hover:not(:disabled) { background: #1d4ed8; border-color: #1d4ed8; color: #ffffff; }
+.fkb-b-btn-danger { border-color: #fca5a5; color: #dc2626; }
+.fkb-b-btn-danger:hover:not(:disabled) { background: #fef2f2; color: #b91c1c; }
+.fkb-b-chips { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.fkb-b-chip {
+  font-size: 12px; padding: 4px 10px; border-radius: 999px;
+  border: 1px solid var(--border-color, #e5e7eb);
+  background: var(--bg-primary, #f9fafb); color: var(--text-secondary, #4b5563);
+  cursor: pointer; transition: all 0.15s;
+}
+.dark .fkb-b-chip { border-color: #2b3140; background: #12151d; color: #9ca3af; }
+.fkb-b-chip:hover { border-color: #60a5fa; color: #2563eb; }
+.fkb-b-grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; }
+@media (max-width: 860px) { .fkb-b-grid2 { grid-template-columns: 1fr; } }
+.fkb-b-form { display: grid; grid-template-columns: 1fr 1fr; gap: 10px 12px; }
+.fkb-b-field { display: flex; flex-direction: column; gap: 4px; }
+.fkb-b-field.full { grid-column: 1 / -1; }
+.fkb-b-label { font-size: 12px; font-weight: 500; color: var(--text-secondary, #6b7280); }
+.fkb-b-stat-row { display: flex; flex-wrap: wrap; gap: 10px; margin-bottom: 12px; }
+.fkb-b-stat {
+  padding: 6px 11px; border-radius: 9px; font-size: 12.5px; font-weight: 550;
+  background: var(--bg-primary, #f3f4f6); color: var(--text-primary, #1f2937);
+}
+.dark .fkb-b-stat { background: #11141c; color: #e5e7eb; }
+.fkb-b-stat.ok { background: #dcfce7; color: #15803d; }
+.fkb-b-stat.err { background: #fee2e2; color: #b91c1c; }
+.fkb-b-stat.warn { background: #fef3c7; color: #b45309; }
+.fkb-b-findings {
+  max-height: 220px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px;
+  font-size: 12px; margin-top: 8px;
+}
+.fkb-b-finding {
+  padding: 7px 10px; border-radius: 8px; background: var(--bg-primary, #f9fafb);
+  border: 1px solid var(--border-color, #e5e7eb);
+}
+.dark .fkb-b-finding { background: #11141c; border-color: #252a35; }
+.fkb-b-log {
+  background: #0f172a; color: #e2e8f0; border-radius: 10px; padding: 12px 14px;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px; line-height: 1.55; max-height: 260px; overflow-y: auto;
+  white-space: pre-wrap; word-break: break-word;
+}
+.fkb-b-log-err { color: #fca5a5; }
+.fkb-b-notice {
+  padding: 10px 14px; border-radius: 10px; font-size: 13px;
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+}
+.fkb-b-notice.err { background: #fef2f2; color: #b91c1c; border: 1px solid #fecaca; }
+.fkb-b-notice.ok { background: #f0fdf4; color: #166534; border: 1px solid #bbf7d0; }
+.dark .fkb-b-notice.err { background: rgba(220, 38, 38, 0.14); color: #fca5a5; border-color: rgba(248, 113, 113, 0.3); }
+.dark .fkb-b-notice.ok { background: rgba(22, 163, 74, 0.14); color: #86efac; border-color: rgba(74, 222, 128, 0.3); }
+.fkb-b-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
+.fkb-b-kv { font-size: 12.5px; display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; margin-top: 8px; }
+.fkb-b-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
+`;
+
+    function injectStyles(id, css) {
+      if (typeof document === "undefined") return () => {};
+      let el = document.getElementById(id);
+      if (!el) {
+        el = document.createElement("style");
+        el.id = id;
+        document.head.appendChild(el);
+      }
+      el.textContent = css;
+      return () => el?.remove();
+    }
+
+    function apiUrl(subPath) {
+      return `fde-kb-builder${subPath}`;
+    }
+
+    async function apiJson(subPath, body, method) {
+      const init = {
+        method: method || (body !== undefined ? "POST" : "GET"),
+        cache: "no-store",
+        headers: {},
+      };
+      if (body !== undefined) {
+        init.headers["Content-Type"] = "application/json";
+        init.body = JSON.stringify(body);
+      }
+      const res = await fetch(apiUrl(subPath), init);
+      const data = await res.json().catch(() => ({ ok: false, error: `HTTP ${res.status}` }));
+      if (!res.ok || data.ok === false) {
+        throw new Error(data.error || `请求失败 (${res.status})`);
+      }
+      return data;
+    }
+
+    function formatBytes(n) {
+      if (!n) return "-";
+      if (n < 1024) return `${n} B`;
+      if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
+      return `${(n / (1024 * 1024)).toFixed(2)} MB`;
+    }
+
+    function createBus() {
+      const listeners = new Set();
+      return {
+        emit: (evt) => listeners.forEach((fn) => fn(evt)),
+        subscribe: (fn) => {
+          listeners.add(fn);
+          return () => listeners.delete(fn);
+        },
+      };
+    }
+
+    function SidebarEntry({ size = 16 }) {
+      return h(
+        "svg",
+        {
+          width: size,
+          height: size,
+          viewBox: "0 0 24 24",
+          fill: "none",
+          stroke: "currentColor",
+          strokeWidth: 1.8,
+          strokeLinecap: "round",
+          strokeLinejoin: "round",
+        },
+        h("path", { d: "M12 3 4 7.5v9L12 21l8-4.5v-9L12 3Z" }),
+        h("path", { d: "M12 12 4 7.5" }),
+        h("path", { d: "M12 12l8-4.5" }),
+        h("path", { d: "M12 12v9" })
+      );
+    }
+
+    function BuilderPage({ ctx, bus }) {
+      const [status, setStatus] = useState(null);
+      const [sourceDir, setSourceDir] = useState("");
+      const [info, setInfo] = useState(null);
+      const [audit, setAudit] = useState(null);
+      const [form, setForm] = useState({
+        id: "",
+        name: "",
+        shortName: "",
+        version: "1.0.0",
+        description: "",
+        icon: "book",
+        accent: "blue",
+        excludeText: "",
+        writeGitignore: true,
+      });
+      const [createTar, setCreateTar] = useState(true);
+      const [autoImport, setAutoImport] = useState(true);
+      const [indexOnly, setIndexOnly] = useState(false);
+      const [job, setJob] = useState(null);
+      const [busy, setBusy] = useState("");
+      const [err, setErr] = useState("");
+      const [toast, setToast] = useState("");
+      const logRef = useRef(null);
+
+      const loadStatus = useCallback(async () => {
+        try {
+          const data = await apiJson("/api/status");
+          setStatus(data);
+          if (data.activeJob) setJob(data.activeJob);
+          else if (!job && data.recentJobs?.length) setJob(data.recentJobs[0]);
+          if (data.hasFdeKbInstalled === false) setAutoImport(false);
+        } catch (e) {
+          setErr(e.message);
+        }
+      }, []);
+
+      useEffect(() => {
+        loadStatus();
+      }, [loadStatus]);
+
+      useEffect(() => {
+        return bus.subscribe((evt) => {
+          if (evt.type === "job:update" && evt.job) {
+            setJob(evt.job);
+            if (evt.job.status !== "running") loadStatus();
+          } else if (evt.type === "job:log" && evt.entry) {
+            setJob((prev) => {
+              if (!prev || prev.id !== evt.jobId) return prev;
+              const logs = [...(prev.logs || []), evt.entry].slice(-500);
+              return { ...prev, logs };
+            });
+          }
+        });
+      }, [bus, loadStatus]);
+
+      useEffect(() => {
+        if (logRef.current) {
+          logRef.current.scrollTop = logRef.current.scrollHeight;
+        }
+      }, [job?.logs?.length]);
+
+      const populateFormFromManifest = (m) => {
+        if (!m) return;
+        setForm({
+          id: m.id || "",
+          name: m.name || "",
+          shortName: m.shortName || m.name || "",
+          version: m.version || "1.0.0",
+          description: m.description || "",
+          icon: m.icon || "book",
+          accent: m.accent || "blue",
+          excludeText: (m.exclude || []).join("\n"),
+          writeGitignore: true,
+        });
+      };
+
+      const scanDir = async (dirOverride) => {
+        const target = (dirOverride ?? sourceDir).trim();
+        if (!target) {
+          setErr("请先输入知识库本地目录路径");
+          return;
+        }
+        setErr("");
+        setToast("");
+        setBusy("scan");
+        try {
+          const res = await apiJson("/api/inspect", { sourceDir: target });
+          setSourceDir(res.info.rootDir);
+          setInfo(res.info);
+          populateFormFromManifest(res.info.manifest || res.info.suggestedManifest);
+          const auditRes = await apiJson("/api/audit", { sourceDir: res.info.rootDir, fixSafe: false });
+          setAudit(auditRes.report);
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy("");
+        }
+      };
+
+      const runAudit = async (fixSafe) => {
+        if (!sourceDir.trim()) return;
+        setErr("");
+        setToast("");
+        setBusy(fixSafe ? "fix" : "audit");
+        try {
+          const res = await apiJson("/api/audit", { sourceDir, fixSafe });
+          setAudit(res.report);
+          if (fixSafe) {
+            const mdCnt = res.report.appliedFixes?.markdown?.length || 0;
+            const mmdCnt = res.report.appliedFixes?.mermaid?.length || 0;
+            setToast(`安全自动修复完成：修改 ${mdCnt} 个 Markdown 文件，修复 ${mmdCnt} 张 Mermaid 图。`);
+          }
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy("");
+        }
+      };
+
+      const saveManifest = async () => {
+        if (!sourceDir.trim()) return;
+        setErr("");
+        setToast("");
+        setBusy("save");
+        try {
+          const exclude = form.excludeText
+            .split(/[\r\n,]+/)
+            .map((s) => s.trim())
+            .filter(Boolean);
+          const res = await apiJson("/api/init", {
+            sourceDir,
+            id: form.id,
+            name: form.name,
+            shortName: form.shortName,
+            version: form.version,
+            description: form.description,
+            icon: form.icon,
+            accent: form.accent,
+            exclude,
+            writeGitignore: form.writeGitignore,
+          });
+          setInfo((prev) => (prev ? { ...prev, hasManifest: true, manifest: res.manifest } : prev));
+          setToast(`已写入 ${res.manifestPath}`);
+          const auditRes = await apiJson("/api/audit", { sourceDir, fixSafe: false });
+          setAudit(auditRes.report);
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy("");
+        }
+      };
+
+      const startBuild = async () => {
+        if (!sourceDir.trim()) {
+          setErr("请先输入知识库目录路径");
+          return;
+        }
+        setErr("");
+        setToast("");
+        setBusy("build");
+        try {
+          const res = await apiJson("/api/build", {
+            sourceDir,
+            createTar,
+            indexOnly,
+            autoImport: autoImport && !indexOnly,
+          });
+          setJob(res.job);
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy("");
+        }
+      };
+
+      const cancelBuild = async () => {
+        if (!job || job.status !== "running") return;
+        try {
+          const res = await apiJson(`/api/jobs/${encodeURIComponent(job.id)}/cancel`, {});
+          setJob(res.job);
+        } catch (e) {
+          setErr(e.message);
+        }
+      };
+
+      const importBuiltPack = async (packDir) => {
+        setErr("");
+        setToast("");
+        setBusy("import");
+        try {
+          const res = await apiJson("/api/import", { packDir });
+          setToast(`已导入「${res.imported.name}」(${res.imported.id} v${res.imported.version}) 到本机 FDE 知识库`);
+          loadStatus();
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy("");
+        }
+      };
+
+      const openFdeKbPanel = () => {
+        const layout = ctx.get?.("layout");
+        if (typeof layout?.selectPanel === "function") layout.selectPanel("fde-kb");
+      };
+
+      const copyText = (val, label) => {
+        if (!val) return;
+        navigator.clipboard?.writeText(val).then(() => setToast(`已复制${label}`)).catch(() => {});
+      };
+
+      const isRunning = job?.status === "running";
+
+      return h(
+        "div",
+        { className: "fkb-b-root" },
+        h(
+          "div",
+          { className: "fkb-b-scroll" },
+          h(
+            "div",
+            { className: "fkb-b-wrap" },
+
+            // Header
+            h(
+              "div",
+              { className: "fkb-b-head" },
+              h(
+                "div",
+                null,
+                h(
+                  "h1",
+                  { className: "fkb-b-title" },
+                  "FDE 知识库构建器",
+                  status?.version && h("span", { className: "fkb-b-badge" }, `v${status.version}`)
+                ),
+                h(
+                  "div",
+                  { className: "fkb-b-sub" },
+                  "本地 Markdown 体检修复 · VitePress + Mermaid + RAG 编译 · UTF-8 跨平台 .tar.gz 打包与一键导入"
+                )
+              ),
+              h(
+                "button",
+                { className: "fkb-b-btn", onClick: openFdeKbPanel },
+                "打开「FDE 知识库」→"
+              )
+            ),
+
+            err &&
+              h(
+                "div",
+                { className: "fkb-b-notice err" },
+                h("span", null, err),
+                h("button", { className: "fkb-b-btn", style: { height: 26, fontSize: 12 }, onClick: () => setErr("") }, "关闭")
+              ),
+            toast &&
+              h(
+                "div",
+                { className: "fkb-b-notice ok" },
+                h("span", null, toast),
+                h("button", { className: "fkb-b-btn", style: { height: 26, fontSize: 12 }, onClick: () => setToast("") }, "知道了")
+              ),
+
+            // Source directory bar
+            h(
+              "div",
+              { className: "fkb-b-card" },
+              h(
+                "div",
+                { className: "fkb-b-card-head", style: { marginBottom: 10 } },
+                h("h2", { className: "fkb-b-card-title" }, "1. 选择知识库源码目录"),
+                info &&
+                  h(
+                    "span",
+                    { className: "fkb-b-badge" },
+                    info.layout === "nested"
+                      ? `嵌套章节 · ${info.chapterDirs.length} 章 / ${info.docCount} 篇`
+                      : info.layout === "flat"
+                      ? `扁平目录 · ${info.docCount} 篇`
+                      : `${info.docCount} 篇文档`
+                  )
+              ),
+              h(
+                "div",
+                { className: "fkb-b-row" },
+                h("input", {
+                  className: "fkb-b-input",
+                  style: { flex: 1, minWidth: 260 },
+                  placeholder: "粘贴本地 Markdown 知识库目录路径（如 /home/lins/文档/本体知识库 或 D:\\kb\\dpi-kb）",
+                  value: sourceDir,
+                  onChange: (e) => setSourceDir(e.target.value),
+                  onKeyDown: (e) => e.key === "Enter" && scanDir(),
+                }),
+                h(
+                  "button",
+                  { className: "fkb-b-btn fkb-b-btn-primary", disabled: Boolean(busy), onClick: () => scanDir() },
+                  busy === "scan" ? "扫描中..." : "扫描并体检"
+                )
+              ),
+              (status?.recentProjects || []).length > 0 &&
+                h(
+                  "div",
+                  { className: "fkb-b-chips" },
+                  status.recentProjects.slice(0, 6).map((p) =>
+                    h(
+                      "button",
+                      {
+                        key: p.sourceDir,
+                        className: "fkb-b-chip",
+                        title: p.sourceDir,
+                        onClick: () => {
+                          setSourceDir(p.sourceDir);
+                          scanDir(p.sourceDir);
+                        },
+                      },
+                      `${p.name || p.kbId} (${p.docCount || 0} 篇)`
+                    )
+                  )
+                )
+            ),
+
+            // Two-column: Audit + Manifest
+            info &&
+              h(
+                "div",
+                { className: "fkb-b-grid2" },
+
+                // Audit panel
+                h(
+                  "div",
+                  { className: "fkb-b-card" },
+                  h(
+                    "div",
+                    { className: "fkb-b-card-head" },
+                    h("h2", { className: "fkb-b-card-title" }, "2. 语法与 Mermaid 11 预检"),
+                    h(
+                      "div",
+                      { className: "fkb-b-row" },
+                      h(
+                        "button",
+                        { className: "fkb-b-btn", style: { height: 29, fontSize: 12 }, disabled: Boolean(busy), onClick: () => runAudit(false) },
+                        busy === "audit" ? "检测中..." : "重新体检"
+                      ),
+                      h(
+                        "button",
+                        { className: "fkb-b-btn", style: { height: 29, fontSize: 12 }, disabled: Boolean(busy), onClick: () => runAudit(true) },
+                        busy === "fix" ? "修复中..." : "一键安全修复"
+                      )
+                    )
+                  ),
+                  audit &&
+                    h(
+                      React.Fragment,
+                      null,
+                      h(
+                        "div",
+                        { className: "fkb-b-stat-row" },
+                        h(
+                          "span",
+                          { className: `fkb-b-stat ${audit.summary.p0 === 0 ? "ok" : "err"}` },
+                          `P0 错误: ${audit.summary.p0}`
+                        ),
+                        h(
+                          "span",
+                          { className: `fkb-b-stat ${audit.summary.p1 === 0 ? "ok" : "warn"}` },
+                          `P1 警告: ${audit.summary.p1}`
+                        ),
+                        audit.mermaid &&
+                          h(
+                            "span",
+                            { className: `fkb-b-stat ${audit.mermaid.failedCount === 0 ? "ok" : "err"}` },
+                            `Mermaid: ${audit.mermaid.passed}/${audit.mermaid.total}`
+                          ),
+                        h("span", { className: "fkb-b-stat" }, `文档: ${audit.docCount} 篇`)
+                      ),
+                      audit.findings.length === 0
+                        ? h("div", { style: { fontSize: 13, color: "#15803d" } }, "所有文档与 Mermaid 图均通过严格预检，可直接编译。")
+                        : h(
+                            "div",
+                            { className: "fkb-b-findings" },
+                            audit.findings.map((f) =>
+                              h(
+                                "div",
+                                { key: f.key, className: "fkb-b-finding" },
+                                h(
+                                  "div",
+                                  { style: { fontWeight: 600, marginBottom: 4 } },
+                                  `[${f.level}] ${f.key} (${f.count})`
+                                ),
+                                f.items.slice(0, 5).map((it, i) =>
+                                  h(
+                                    "div",
+                                    { key: i, className: "fkb-b-mono", style: { color: "#6b7280", marginTop: 2 } },
+                                    `${it.file}${it.line ? `:${it.line}` : ""} — ${it.detail}`
+                                  )
+                                ),
+                                f.count > 5 &&
+                                  h("div", { style: { color: "#9ca3af", marginTop: 2 } }, `… 其余 ${f.count - 5} 项`)
+                              )
+                            )
+                          )
+                    )
+                ),
+
+                // Manifest editor
+                h(
+                  "div",
+                  { className: "fkb-b-card" },
+                  h(
+                    "div",
+                    { className: "fkb-b-card-head" },
+                    h(
+                      "h2",
+                      { className: "fkb-b-card-title" },
+                      "3. 清单配置 (kb.manifest.json)",
+                      !info.hasManifest && h("span", { className: "fkb-b-badge", style: { background: "#fef3c7", color: "#b45309" } }, "未创建")
+                    ),
+                    h(
+                      "button",
+                      { className: "fkb-b-btn", style: { height: 29, fontSize: 12 }, disabled: Boolean(busy), onClick: saveManifest },
+                      busy === "save" ? "保存中..." : "保存 manifest"
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "fkb-b-form" },
+                    h(
+                      "div",
+                      { className: "fkb-b-field" },
+                      h("label", { className: "fkb-b-label" }, "ID（小写英文）"),
+                      h("input", {
+                        className: "fkb-b-input",
+                        value: form.id,
+                        onChange: (e) => setForm({ ...form, id: e.target.value }),
+                      })
+                    ),
+                    h(
+                      "div",
+                      { className: "fkb-b-field" },
+                      h("label", { className: "fkb-b-label" }, "版本号"),
+                      h("input", {
+                        className: "fkb-b-input",
+                        value: form.version,
+                        onChange: (e) => setForm({ ...form, version: e.target.value }),
+                      })
+                    ),
+                    h(
+                      "div",
+                      { className: "fkb-b-field" },
+                      h("label", { className: "fkb-b-label" }, "知识库全称"),
+                      h("input", {
+                        className: "fkb-b-input",
+                        value: form.name,
+                        onChange: (e) => setForm({ ...form, name: e.target.value }),
+                      })
+                    ),
+                    h(
+                      "div",
+                      { className: "fkb-b-field" },
+                      h("label", { className: "fkb-b-label" }, "简称（导航/磁贴）"),
+                      h("input", {
+                        className: "fkb-b-input",
+                        value: form.shortName,
+                        onChange: (e) => setForm({ ...form, shortName: e.target.value }),
+                      })
+                    ),
+                    h(
+                      "div",
+                      { className: "fkb-b-field" },
+                      h("label", { className: "fkb-b-label" }, "图标"),
+                      h(
+                        "select",
+                        {
+                          className: "fkb-b-select",
+                          value: form.icon,
+                          onChange: (e) => setForm({ ...form, icon: e.target.value }),
+                        },
+                        h("option", { value: "book" }, "book（通用手册）"),
+                        h("option", { value: "network" }, "network（网络/DPI）"),
+                        h("option", { value: "microscope" }, "microscope（逆向/分析）")
+                      )
+                    ),
+                    h(
+                      "div",
+                      { className: "fkb-b-field" },
+                      h("label", { className: "fkb-b-label" }, "色系"),
+                      h(
+                        "select",
+                        {
+                          className: "fkb-b-select",
+                          value: form.accent,
+                          onChange: (e) => setForm({ ...form, accent: e.target.value }),
+                        },
+                        ["blue", "teal", "purple", "green", "amber", "rose"].map((c) =>
+                          h("option", { key: c, value: c }, c)
+                        )
+                      )
+                    ),
+                    h(
+                      "div",
+                      { className: "fkb-b-field full" },
+                      h("label", { className: "fkb-b-label" }, "简介"),
+                      h("input", {
+                        className: "fkb-b-input",
+                        value: form.description,
+                        onChange: (e) => setForm({ ...form, description: e.target.value }),
+                      })
+                    ),
+                    h(
+                      "div",
+                      { className: "fkb-b-field full" },
+                      h("label", { className: "fkb-b-label" }, "排除目录/文件（每行一项）"),
+                      h("textarea", {
+                        className: "fkb-b-textarea fkb-b-mono",
+                        value: form.excludeText,
+                        onChange: (e) => setForm({ ...form, excludeText: e.target.value }),
+                      })
+                    )
+                  )
+                )
+              ),
+
+            // Build & live logs card
+            h(
+              "div",
+              { className: "fkb-b-card" },
+              h(
+                "div",
+                { className: "fkb-b-card-head" },
+                h("h2", { className: "fkb-b-card-title" }, "4. 编译打包与导入"),
+                h(
+                  "div",
+                  { className: "fkb-b-row" },
+                  isRunning
+                    ? h(
+                        "button",
+                        { className: "fkb-b-btn fkb-b-btn-danger", onClick: cancelBuild },
+                        "取消编译"
+                      )
+                    : h(
+                        "button",
+                        {
+                          className: "fkb-b-btn fkb-b-btn-primary",
+                          disabled: !sourceDir.trim() || Boolean(busy),
+                          onClick: startBuild,
+                        },
+                        "开始编译打包"
+                      )
+                )
+              ),
+              h(
+                "div",
+                { className: "fkb-b-row", style: { marginBottom: 14, gap: 18 } },
+                h(
+                  "label",
+                  { className: "fkb-b-check" },
+                  h("input", {
+                    type: "checkbox",
+                    checked: createTar,
+                    onChange: (e) => setCreateTar(e.target.checked),
+                  }),
+                  "导出 UTF-8 PAX .tar.gz 离线包"
+                ),
+                h(
+                  "label",
+                  { className: "fkb-b-check" },
+                  h("input", {
+                    type: "checkbox",
+                    checked: autoImport && !indexOnly,
+                    disabled: indexOnly,
+                    onChange: (e) => setAutoImport(e.target.checked),
+                  }),
+                  "编译后自动导入到本机「FDE 知识库」"
+                ),
+                h(
+                  "label",
+                  { className: "fkb-b-check" },
+                  h("input", {
+                    type: "checkbox",
+                    checked: indexOnly,
+                    onChange: (e) => setIndexOnly(e.target.checked),
+                  }),
+                  "仅生成 RAG 索引（跳过 VitePress）"
+                )
+              ),
+
+              job &&
+                h(
+                  React.Fragment,
+                  null,
+                  h(
+                    "div",
+                    { className: "fkb-b-stat-row" },
+                    h(
+                      "span",
+                      {
+                        className: `fkb-b-stat ${
+                          job.status === "succeeded" ? "ok" : job.status === "failed" ? "err" : "warn"
+                        }`,
+                      },
+                      job.status === "running"
+                        ? "编译中..."
+                        : job.status === "succeeded"
+                        ? "编译成功"
+                        : job.status === "cancelled"
+                        ? "已取消"
+                        : `失败: ${job.error || ""}`
+                    ),
+                    h("span", { className: "fkb-b-stat fkb-b-mono" }, job.sourceDir)
+                  ),
+                  h(
+                    "div",
+                    { ref: logRef, className: "fkb-b-log" },
+                    (job.logs || []).length === 0
+                      ? "等待构建输出..."
+                      : job.logs.map((entry, idx) =>
+                          h(
+                            "div",
+                            { key: idx, className: entry.stream === "stderr" ? "fkb-b-log-err" : "" },
+                            entry.line
+                          )
+                        )
+                  ),
+                  job.status === "succeeded" &&
+                    job.result &&
+                    h(
+                      "div",
+                      { style: { marginTop: 14, paddingTop: 12, borderTop: "1px solid var(--border-color, #e5e7eb)" } },
+                      h(
+                        "div",
+                        { className: "fkb-b-row", style: { justifyContent: "space-between", marginBottom: 6 } },
+                        h(
+                          "strong",
+                          { style: { fontSize: 13.5 } },
+                          `成品已就绪：${job.result.manifest?.name || ""} v${job.result.manifest?.version || ""}（${job.result.manifest?.docCount || 0} 篇 / ${job.result.manifest?.chunkCount || 0} 切片）`
+                        ),
+                        h(
+                          "div",
+                          { className: "fkb-b-row" },
+                          !job.result.imported &&
+                            !job.options?.indexOnly &&
+                            h(
+                              "button",
+                              {
+                                className: "fkb-b-btn",
+                                style: { height: 29, fontSize: 12 },
+                                disabled: Boolean(busy),
+                                onClick: () => importBuiltPack(job.result.packDir),
+                              },
+                              "导入到 FDE 知识库"
+                            ),
+                          h(
+                            "button",
+                            {
+                              className: "fkb-b-btn fkb-b-btn-primary",
+                              style: { height: 29, fontSize: 12 },
+                              onClick: openFdeKbPanel,
+                            },
+                            "去「FDE 知识库」查看 →"
+                          )
+                        )
+                      ),
+                      h(
+                        "div",
+                        { className: "fkb-b-kv" },
+                        job.result.archivePath &&
+                          h(
+                            React.Fragment,
+                            null,
+                            h("span", { className: "fkb-b-label" }, "离线压缩包"),
+                            h(
+                              "span",
+                              { className: "fkb-b-mono" },
+                              `${job.result.archivePath} (${formatBytes(job.result.archiveSize)}) `,
+                              h(
+                                "button",
+                                {
+                                  className: "fkb-b-chip",
+                                  style: { marginLeft: 6 },
+                                  onClick: () => copyText(job.result.archivePath, "压缩包路径"),
+                                },
+                                "复制路径"
+                              )
+                            ),
+                            h("span", { className: "fkb-b-label" }, "SHA256"),
+                            h(
+                              "span",
+                              { className: "fkb-b-mono" },
+                              job.result.archiveSha256 || "-",
+                              job.result.archiveSha256 &&
+                                h(
+                                  "button",
+                                  {
+                                    className: "fkb-b-chip",
+                                    style: { marginLeft: 6 },
+                                    onClick: () => copyText(job.result.archiveSha256, "SHA256"),
+                                  },
+                                  "复制"
+                                )
+                            )
+                          ),
+                        h("span", { className: "fkb-b-label" }, "成品目录"),
+                        h("span", { className: "fkb-b-mono" }, job.result.packDir),
+                        job.result.imported &&
+                          h(
+                            React.Fragment,
+                            null,
+                            h("span", { className: "fkb-b-label" }, "自动导入"),
+                            h(
+                              "span",
+                              { style: { color: "#15803d", fontWeight: 500 } },
+                              `已安装至 ${job.result.imported.installedPath}`
+                            )
+                          )
+                      )
+                    )
+                )
+            )
+          )
+        )
+      );
+    }
+
+    function apply(ctx) {
+      const bus = createBus();
+      ctx.effect(() => injectStyles(`${PLUGIN_ID}-styles`, CSS), `${PLUGIN_ID}: styles`);
+
+      const locale = ctx.get?.("locale") ?? ctx.locale;
+      if (typeof locale?.register === "function") {
+        ctx.effect(() => {
+          const disp = locale.register(NS, { zh: ZH_DICT, en: EN_DICT });
+          return typeof disp === "function" ? disp : () => disp?.dispose?.();
+        }, `${PLUGIN_ID}: locale`);
+      }
+
+      const t = (key) => {
+        try {
+          const bound = locale?.bind?.(NS);
+          if (typeof bound === "function") return bound(key) || ZH_DICT[key] || key;
+        } catch {}
+        return ZH_DICT[key] || key;
+      };
+
+      ctx.effect(() => {
+        if (typeof EventSource === "undefined") return;
+        const es = new EventSource(apiUrl("/api/events"));
+        es.onmessage = (e) => {
+          try {
+            bus.emit(JSON.parse(e.data));
+          } catch {}
+        };
+        return () => es.close();
+      }, `${PLUGIN_ID}: sse`);
+
+      const Page = () => h(BuilderPage, { ctx, bus });
+      ctx.slots.inject("main", () =>
+        ctx.slots.register({ name: "main", key: PANEL_ID, locale: NS, inject: () => ({}) }, Page)
+      );
+      ctx.slots.inject("sidebar.panellist", () =>
+        ctx.slots.register(
+          { name: "sidebar.panellist", id: PANEL_ID, order: 22, locale: NS, label: () => t("panel"), inject: () => ({}) },
+          SidebarEntry
+        )
+      );
+    }
+
+    return {
+      apply,
+      inject: ["slots", "locale", "uiWorkspace", "layout"],
+    };
+  },
+});

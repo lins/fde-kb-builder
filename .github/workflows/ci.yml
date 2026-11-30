@@ -20,6 +20,8 @@ jobs:
           cache: "pnpm"
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: Run DSH plugin & audit test suite
+        run: npm test
       - name: Test fde-kb-prep skill scripts & smoke build
         run: |
           mkdir -p /tmp/sample-kb/01-intro /tmp/sample-kb/scratch-notes

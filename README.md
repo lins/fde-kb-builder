@@ -1,8 +1,10 @@
 # fde-kb-builder
 
-面向 FDE 知识库体系的**独立构建与发布工具**（运行于文档作者本机或 CI/CD 流水线），与运行态插件 [`dsh-plugin-fde-kb`](https://github.com/lins/dsh-plugin-fde-kb) 彻底解耦。
+面向 FDE 知识库体系的**独立构建与发布工具**（**CLI / CI + DeepSeek Harness 插件双形态**），与运行态阅读插件 [`dsh-plugin-fde-kb`](https://github.com/lins/dsh-plugin-fde-kb) 彻底解耦。
 
-内置配套预处理 Skill **`fde-kb-prep`**（位于 [`skills/fde-kb-prep/`](./skills/fde-kb-prep/)），负责在编译前完成 Markdown 语法体检、安全修复、目录噪声隔离与工程脚手架初始化。
+- **作为 DeepSeek Harness 插件**：在左侧边栏提供 **「KB 构建器」** 可视化工作台，并向 DeepSeek 注册 4 个构建工具（`fde_kb_builder_inspect` / `audit` / `init` / `build`），支持纯 Node 预检修复（Windows 免 Python）、实时 SSE 日志、UTF-8 PAX `.tar.gz` 打包及**一键自动导入本机「FDE 知识库」**。
+- **作为 CLI / CI 工具**：在作者机或 GitHub Actions 中命令行构建自包含成品包。
+- **内置预处理 Skill `fde-kb-prep`**（位于 [`skills/fde-kb-prep/`](./skills/fde-kb-prep/)）：供 Antigravity / Claude Code / Codex 等 Agent 执行 6 步标准化体检、修复与发包。
 
 ---
 
@@ -34,7 +36,25 @@ flowchart LR
 
 ## 快速开始
 
-### 1. 安装构建器依赖
+### 方式一：作为 DeepSeek Harness 插件安装（推荐作者使用）
+
+> 插件模式内置纯 Node.js 体检/初始化/构建引擎与实时 Web 工作台，**无需安装 Python**，编译后可直接一键导入本机 `dsh-plugin-fde-kb`。
+
+```bash
+# 本地开发/作者机安装（以当前仓库路径安装到 DSH）
+git clone https://github.com/lins/fde-kb-builder.git
+cd fde-kb-builder
+pnpm install --frozen-lockfile
+dsh plugin install /path/to/fde-kb-builder
+```
+
+安装重启 DSH 后：
+- **可视化界面**：点击左侧边栏 **「KB 构建器」** → 粘贴本地 Markdown 目录 → 扫描体检/一键修复 → 编辑 `kb.manifest.json` → 一键编译打包并自动导入 **「FDE 知识库」**。
+- **对话驱动**：直接在对话框对 DeepSeek 说：*「帮我把 `/path/to/我的知识库` 体检修复、编译并导入 FDE 知识库」*。
+
+### 方式二：命令行 / CI 构建
+
+#### 1. 安装构建器依赖
 
 ```bash
 git clone https://github.com/lins/fde-kb-builder.git

@@ -1,0 +1,4 @@
+- insert:
+    - id: fde-kb-builder
+      name: "fde-kb-builder"
+      config: {}

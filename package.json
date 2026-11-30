@@ -1,16 +1,50 @@
 {
   "name": "fde-kb-builder",
-  "version": "0.2.0",
-  "description": "FDE 知识库独立构建与发布工具（运行于作者机 / 公司 CI）：将 Markdown 知识库编译打包为自包含 KB Pack（VitePress 静态站 + RAG 语义索引 + 清洗后原文 + .tar.gz 离线发布包）。",
+  "version": "0.3.0",
+  "description": "FDE 知识库独立构建与发布工具（CLI + DeepSeek Harness 插件双形态）：Markdown 体检修复、VitePress + Mermaid 静态站编译、RAG 语义索引、跨平台 UTF-8 PAX .tar.gz 打包与一键导入。",
   "type": "module",
+  "main": "./index.mjs",
   "bin": {
     "fde-kb-build": "./bin/fde-kb-build.mjs"
   },
+  "exports": {
+    ".": "./index.mjs",
+    "./client": "./client.js",
+    "./icon": "./icon.svg",
+    "./package.json": "./package.json"
+  },
+  "files": [
+    "index.mjs",
+    "client.js",
+    "cordis.patch.yml",
+    "icon.svg",
+    "bin/",
+    "server/",
+    "skills/",
+    "README.md"
+  ],
   "scripts": {
-    "build": "node bin/fde-kb-build.mjs"
+    "build": "node bin/fde-kb-build.mjs",
+    "test": "node --test \"tests/**/*.test.mjs\""
+  },
+  "icon": "./icon.svg",
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "inject": [
+        "@deepseek-ai/dsh-client-locale",
+        "@deepseek-ai/dsh-client-ui-layout",
+        "@deepseek-ai/dsh-client-ui-sidebar",
+        "@deepseek-ai/dsh-client-ui-workspace"
+      ]
+    }
   },
   "engines": {
-    "node": ">=20.19.0"
+    "node": ">=20.19.0",
+    "dsh": ">=0.2.0-0"
   },
   "dependencies": {
     "mermaid": "^11.4.1",
