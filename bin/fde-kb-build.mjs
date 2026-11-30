@@ -245,7 +245,38 @@ function sanitizeForVitePress(raw) {
   return vpFm.join("\n") + finalBody;
 }
 
-function buildSidebar(docs) {
+function buildSidebar(docs, manifestChapters = null) {
+  if (Array.isArray(manifestChapters) && manifestChapters.length > 0) {
+    const byRel = new Map(docs.map((d) => [d.rel, d]));
+    const used = new Set();
+    const groups = [];
+    for (const ch of manifestChapters) {
+      if (!ch || !ch.name || !Array.isArray(ch.docs)) continue;
+      const items = [];
+      for (const entry of ch.docs) {
+        const rel = entry.endsWith(".md") ? entry : `${entry}.md`;
+        const doc = byRel.get(rel);
+        if (!doc) continue;
+        used.add(rel);
+        items.push({ text: doc.title, link: "/" + doc.rel.replace(/\.md$/i, "") });
+      }
+      if (items.length > 0) groups.push({ text: ch.name, collapsed: false, items });
+    }
+    const leftovers = docs
+      .filter((d) => !used.has(d.rel) && d.rel.toLowerCase() !== "readme.md" && d.rel.toLowerCase() !== "index.md")
+      .map((d) => ({ text: d.title, link: "/" + d.rel.replace(/\.md$/i, "") }));
+    if (leftovers.length > 0) groups.push({ text: "其他文档", collapsed: true, items: leftovers });
+    return groups;
+  }
+
+  const hasNested = docs.some((d) => d.rel.includes("/"));
+  if (!hasNested) {
+    const items = docs
+      .filter((d) => d.rel.toLowerCase() !== "readme.md" && d.rel.toLowerCase() !== "index.md")
+      .map((d) => ({ text: d.title, link: "/" + d.rel.replace(/\.md$/i, "") }));
+    return items.length > 0 ? [{ text: "全部文档", collapsed: false, items }] : [];
+  }
+
   const root = { children: new Map(), items: [] };
   for (const d of docs) {
     if (!d.rel.includes("/")) continue;
@@ -273,15 +304,37 @@ function buildSidebar(docs) {
 }
 
 function generateHomeIndex(manifest, docs, chapters) {
-  const firstChapterDoc = docs.find((d) => d.rel.includes("/")) || docs[0];
-  const overviewDoc = docs.find((d) => !d.rel.includes("/") && d.rel.toLowerCase() !== "readme.md");
+  const hasNested = docs.some((d) => d.rel.includes("/"));
+  const firstChapterDoc = chapters[0]
+    ? docs.find((d) => d.rel === chapters[0].firstDoc)
+    : docs.find((d) => d.rel.includes("/")) || docs[0];
+  const overviewDoc = hasNested
+    ? docs.find((d) => !d.rel.includes("/") && d.rel.toLowerCase() !== "readme.md" && d.rel.toLowerCase() !== "index.md")
+    : null;
   const startLink = firstChapterDoc ? "/" + firstChapterDoc.rel.replace(/\.md$/i, "") : "/README";
-  const overviewLink = overviewDoc ? "/" + overviewDoc.rel.replace(/\.md$/i, "") : startLink;
+  const overviewLink = overviewDoc ? "/" + overviewDoc.rel.replace(/\.md$/i, "") : null;
   const featureBlocks = chapters.slice(0, 18).map((ch) => ({
     title: ch.name,
     details: `共 ${ch.count} 篇文档 · ${ch.sampleTitles.slice(0, 3).join("、")}`,
     link: "/" + ch.firstDoc.replace(/\.md$/i, ""),
   }));
+
+  const actionsLines = [
+    `    - theme: brand\n      text: 开始阅读\n      link: ${JSON.stringify(startLink)}`,
+    ...(overviewLink && overviewLink !== startLink
+      ? [`    - theme: alt\n      text: 知识库综述\n      link: ${JSON.stringify(overviewLink)}`]
+      : []),
+  ];
+
+  const featuresSection =
+    featureBlocks.length > 0
+      ? `features:\n${featureBlocks
+          .map(
+            (f) =>
+              `  - title: ${JSON.stringify(f.title)}\n    details: ${JSON.stringify(f.details)}\n    link: ${JSON.stringify(f.link)}`
+          )
+          .join("\n")}\n`
+      : "";
 
   return `---
 layout: home
@@ -291,20 +344,8 @@ hero:
   text: ${JSON.stringify(manifest.name)}
   tagline: ${JSON.stringify(manifest.description || "")}
   actions:
-    - theme: brand
-      text: 开始阅读
-      link: ${JSON.stringify(startLink)}
-    - theme: alt
-      text: 知识库综述
-      link: ${JSON.stringify(overviewLink)}
-features:
-${featureBlocks
-  .map(
-    (f) =>
-      `  - title: ${JSON.stringify(f.title)}\n    details: ${JSON.stringify(f.details)}\n    link: ${JSON.stringify(f.link)}`
-  )
-  .join("\n")}
----
+${actionsLines.join("\n")}
+${featuresSection}---
 `;
 }
 
@@ -358,6 +399,19 @@ export async function buildPack(
 
   console.log(`[fde-kb-builder] Packaging "${rawManifest.name}" (${sourceDir}) -> ${packDir}`);
   const mdFiles = walkMarkdown(sourceDir, extraExclude);
+  const manifestChapters = Array.isArray(rawManifest.chapters) && rawManifest.chapters.length > 0 ? rawManifest.chapters : null;
+  const docChapterLookup = new Map();
+  if (manifestChapters) {
+    for (const ch of manifestChapters) {
+      if (!ch || !ch.name || !Array.isArray(ch.docs)) continue;
+      for (const entry of ch.docs) {
+        const rel = entry.endsWith(".md") ? entry : `${entry}.md`;
+        docChapterLookup.set(rel, ch.name);
+      }
+    }
+  }
+  const hasNestedDocs = mdFiles.some((f) => f.rel.includes("/"));
+
   const docs = [];
   const allChunks = [];
   const chapterMap = new Map();
@@ -370,13 +424,19 @@ export async function buildPack(
     const title = extractTitle(fm, body, path.basename(rel));
     const difficulty = fm["难度"] || "";
     const tags = parseTags(fm["标签"]);
-    const chapter = rel.includes("/") ? rel.split("/")[0] : "(总览)";
+    const chapter = docChapterLookup.get(rel) || (rel.includes("/") ? rel.split("/")[0] : hasNestedDocs ? "(总览)" : "全部文档");
     const urlPath = rel.toLowerCase() === "readme.md" ? "" : rel.replace(/\.md$/i, ".html");
 
     const docMeta = { rel, urlPath, chapter, title, difficulty, tags };
     docs.push(docMeta);
 
-    if (rel.includes("/")) {
+    const includeInChapterStats = manifestChapters
+      ? docChapterLookup.has(rel)
+      : hasNestedDocs
+        ? rel.includes("/")
+        : rel.toLowerCase() !== "readme.md" && rel.toLowerCase() !== "index.md";
+
+    if (includeInChapterStats) {
       if (!chapterMap.has(chapter)) {
         chapterMap.set(chapter, { name: chapter, count: 0, firstDoc: rel, sampleTitles: [] });
       }
@@ -395,16 +455,37 @@ export async function buildPack(
     allChunks.push(...chunkDocument(rawManifest, docMeta, body));
   }
 
-  const chapters = [...chapterMap.values()].sort((a, b) =>
-    a.name.localeCompare(b.name, "zh-CN", { numeric: true })
-  );
+  let chapters;
+  if (manifestChapters) {
+    const docsByRel = new Map(docs.map((d) => [d.rel, d]));
+    chapters = [];
+    for (const mc of manifestChapters) {
+      if (!mc || !mc.name || !Array.isArray(mc.docs)) continue;
+      const matched = mc.docs
+        .map((e) => docsByRel.get(e.endsWith(".md") ? e : `${e}.md`))
+        .filter(Boolean);
+      if (matched.length === 0) continue;
+      chapters.push({
+        name: mc.name,
+        count: matched.length,
+        firstDoc: matched[0].rel,
+        sampleTitles: matched.slice(0, 4).map((d) => d.title),
+      });
+    }
+  } else {
+    chapters = [...chapterMap.values()].sort((a, b) =>
+      a.name.localeCompare(b.name, "zh-CN", { numeric: true })
+    );
+  }
   const topTags = Object.entries(tagCounts)
     .sort((a, b) => b[1] - a[1])
     .slice(0, 40)
     .map(([tag, count]) => ({ tag, count }));
 
   const builtAt = new Date().toISOString();
-  const docCount = docs.filter((d) => d.rel.includes("/")).length || docs.length;
+  const docCount = manifestChapters
+    ? docs.filter((d) => docChapterLookup.has(d.rel)).length || docs.length
+    : docs.filter((d) => d.rel.includes("/")).length || docs.length;
 
   // Write rag/chunks.jsonl & rag/catalog.json
   fs.writeFileSync(
@@ -515,8 +596,10 @@ export default {
 `;
     fs.writeFileSync(path.join(stageRoot, ".vitepress", "theme", "custom.css"), customCss, "utf8");
 
-    const sidebar = buildSidebar(docs);
-    const overviewDoc = docs.find((d) => !d.rel.includes("/") && d.rel.toLowerCase() !== "readme.md");
+    const sidebar = buildSidebar(docs, manifestChapters);
+    const overviewDoc = hasNestedDocs
+      ? docs.find((d) => !d.rel.includes("/") && d.rel.toLowerCase() !== "readme.md" && d.rel.toLowerCase() !== "index.md")
+      : null;
     const navItems = [
       { text: "首页", link: "/" },
       ...(overviewDoc ? [{ text: overviewDoc.title || "全景综述", link: "/" + overviewDoc.rel.replace(/\.md$/i, "") }] : []),
@@ -582,7 +665,16 @@ export default withMermaid(defineConfig({
   return { packDir, archivePath, manifest: packManifest };
 }
 
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+})();
+
+if (isMain) {
   const args = process.argv.slice(2);
   let sourceDir = null;
   let outDir = null;

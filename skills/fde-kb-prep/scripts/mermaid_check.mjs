@@ -333,7 +333,16 @@ export async function validateMermaidInKb(kbRoot, { builderDir, fixSafe = false,
 }
 
 // CLI entry
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
+const isMain = (() => {
+  if (!process.argv[1]) return false;
+  try {
+    return fs.realpathSync(process.argv[1]) === fs.realpathSync(fileURLToPath(import.meta.url));
+  } catch {
+    return path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
+  }
+})();
+
+if (isMain) {
   const args = process.argv.slice(2);
   let kbDir = null;
   let builderDir = null;
