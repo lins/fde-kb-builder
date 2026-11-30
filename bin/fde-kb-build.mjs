@@ -18,6 +18,7 @@
  */
 import fs from "node:fs";
 import path from "node:path";
+import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { validateMermaidInKb } from "../skills/fde-kb-prep/scripts/mermaid_check.mjs";
@@ -349,6 +350,121 @@ ${featuresSection}---
 `;
 }
 
+function formatPaxRecord(key, value) {
+  const body = Buffer.from(` ${key}=${value}\n`, "utf8");
+  let len = body.length + 1;
+  while (true) {
+    const prefix = Buffer.from(String(len), "ascii");
+    const total = prefix.length + body.length;
+    if (total === len) return Buffer.concat([prefix, body]);
+    len = total;
+  }
+}
+
+function truncateUtf8(str, maxBytes) {
+  const buf = Buffer.from(str, "utf8");
+  if (buf.length <= maxBytes) return buf;
+  let end = maxBytes;
+  while (end > 0 && (buf[end] & 0xc0) === 0x80) end--;
+  return buf.subarray(0, end);
+}
+
+function buildTarHeader({ name, size, mtimeSec, typeflag, mode }) {
+  const header = Buffer.alloc(512, 0);
+  truncateUtf8(name, 99).copy(header, 0);
+  header.write(mode.toString(8).padStart(7, "0") + "\0", 100, 8, "ascii");
+  header.write("0000000\0", 108, 8, "ascii");
+  header.write("0000000\0", 116, 8, "ascii");
+  header.write(size.toString(8).padStart(11, "0") + "\0", 124, 12, "ascii");
+  header.write(Math.max(0, Math.floor(mtimeSec)).toString(8).padStart(11, "0") + "\0", 136, 12, "ascii");
+  header.fill(0x20, 148, 156); // checksum placeholder spaces
+  header.write(typeflag, 156, 1, "ascii");
+  header.write("ustar\0", 257, 6, "ascii");
+  header.write("00", 263, 2, "ascii");
+  let sum = 0;
+  for (let i = 0; i < 512; i++) sum += header[i];
+  header.write(sum.toString(8).padStart(6, "0") + "\0 ", 148, 8, "ascii");
+  return header;
+}
+
+/**
+ * Create a POSIX.1-2001 PAX .tar.gz archive in pure Node.js (zero external deps).
+ * Always emits UTF-8 PAX `path=` extended headers for non-ASCII or long paths so
+ * Windows built-in bsdtar (CP936/GBK), 7-Zip, macOS tar, and Linux tar all unpack
+ * CJK filenames cleanly without mojibake.
+ */
+export async function createPaxTarGz(sourceDir, archivePath) {
+  const entries = [];
+  function walk(dir, relPrefix) {
+    const dirents = fs
+      .readdirSync(dir, { withFileTypes: true })
+      .sort((a, b) => a.name.localeCompare(b.name, "en"));
+    for (const d of dirents) {
+      const full = path.join(dir, d.name);
+      const rel = relPrefix ? `${relPrefix}/${d.name}` : d.name;
+      const st = fs.lstatSync(full);
+      if (st.isDirectory()) {
+        entries.push({ full, tarPath: `./${rel}/`, isDir: true, size: 0, mtimeSec: st.mtimeMs / 1000 });
+        walk(full, rel);
+      } else if (st.isFile()) {
+        entries.push({ full, tarPath: `./${rel}`, isDir: false, size: st.size, mtimeSec: st.mtimeMs / 1000 });
+      }
+    }
+  }
+  walk(sourceDir, "");
+
+  await new Promise((resolve, reject) => {
+    const out = fs.createWriteStream(archivePath);
+    const gzip = zlib.createGzip({ level: 6 });
+    out.on("error", reject);
+    gzip.on("error", reject);
+    out.on("finish", resolve);
+    gzip.pipe(out);
+
+    const writePadded = (buf) => {
+      if (buf.length > 0) gzip.write(buf);
+      const rem = buf.length % 512;
+      if (rem !== 0) gzip.write(Buffer.alloc(512 - rem, 0));
+    };
+
+    let paxSeq = 0;
+    for (const entry of entries) {
+      const pathBytes = Buffer.byteLength(entry.tarPath, "utf8");
+      const needsPax = pathBytes > 99 || /[^\x20-\x7e]/.test(entry.tarPath) || entry.size > 0o77777777777;
+      if (needsPax) {
+        const recs = [formatPaxRecord("path", entry.tarPath)];
+        if (entry.size > 0o77777777777) recs.push(formatPaxRecord("size", String(entry.size)));
+        const paxData = Buffer.concat(recs);
+        const paxHeader = buildTarHeader({
+          name: `PaxHeaders.0/${++paxSeq}`,
+          size: paxData.length,
+          mtimeSec: entry.mtimeSec,
+          typeflag: "x",
+          mode: 0o644,
+        });
+        gzip.write(paxHeader);
+        writePadded(paxData);
+      }
+
+      const header = buildTarHeader({
+        name: entry.tarPath,
+        size: entry.size > 0o77777777777 ? 0 : entry.size,
+        mtimeSec: entry.mtimeSec,
+        typeflag: entry.isDir ? "5" : "0",
+        mode: entry.isDir ? 0o755 : 0o644,
+      });
+      gzip.write(header);
+      if (!entry.isDir && entry.size > 0) {
+        writePadded(fs.readFileSync(entry.full));
+      }
+    }
+
+    // End-of-archive marker: two 512-byte zero blocks
+    gzip.write(Buffer.alloc(1024, 0));
+    gzip.end();
+  });
+}
+
 export async function buildPack(
   sourceDirInput,
   { outDir: customOutDir, createTar = false, indexOnly = false, skipMermaidCheck = false } = {}
@@ -656,9 +772,8 @@ export default withMermaid(defineConfig({
   if (createTar) {
     const archiveName = `${rawManifest.id}-kb-v${rawManifest.version || "0.1.0"}.tar.gz`;
     archivePath = path.join(path.dirname(packDir), archiveName);
-    console.log(`[fde-kb-builder] Creating distributable archive -> ${archivePath}...`);
-    const tarRes = spawnSync("tar", ["-czf", archivePath, "-C", packDir, "."], { stdio: "inherit" });
-    if (tarRes.status !== 0) throw new Error(`tar failed with exit code ${tarRes.status}`);
+    console.log(`[fde-kb-builder] Creating UTF-8 PAX archive -> ${archivePath}...`);
+    await createPaxTarGz(packDir, archivePath);
   }
 
   console.log(`[fde-kb-builder] Done! Pack ready at: ${packDir}`);
