@@ -148,6 +148,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         env:
           GH_TOKEN: ${{{{ github.token }}}}
+          GH_REPO: ${{{{ github.repository }}}}
         run: |
           TAG="${{GITHUB_REF_NAME}}"
           ARCHIVE=$(ls kb-src/dist/*.tar.gz | head -n 1)
