@@ -22,6 +22,7 @@ import zlib from "node:zlib";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { validateMermaidInKb } from "../skills/fde-kb-prep/scripts/mermaid_check.mjs";
+import { createEncryptedFkb } from "../server/fkb-crypto.mjs";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const BUILDER_ROOT = path.resolve(__dirname, "..");
@@ -467,7 +468,15 @@ export async function createPaxTarGz(sourceDir, archivePath) {
 
 export async function buildPack(
   sourceDirInput,
-  { outDir: customOutDir, createTar = false, indexOnly = false, skipMermaidCheck = false } = {}
+  {
+    outDir: customOutDir,
+    createTar = false,
+    indexOnly = false,
+    skipMermaidCheck = false,
+    encrypt = false,
+    encryptPub = "",
+    epoch = 1,
+  } = {}
 ) {
   const sourceDir = path.resolve(sourceDirInput);
   if (!fs.existsSync(sourceDir)) throw new Error(`Source KB directory not found: ${sourceDir}`);
@@ -776,8 +785,22 @@ export default withMermaid(defineConfig({
     await createPaxTarGz(packDir, archivePath);
   }
 
+  let fkbInfo = null;
+  if (encrypt) {
+    if (!encryptPub) {
+      throw new Error("启用 --encrypt 时必须通过 --encrypt-pub 提供公开加密公钥（issuer-public.json 或 RSA PEM）");
+    }
+    const fkbName = `${rawManifest.id}-kb-v${rawManifest.version || "0.1.0"}.fkb`;
+    const fkbPath = path.join(path.dirname(packDir), fkbName);
+    console.log(`[fde-kb-builder] Encrypting single-file .fkb container -> ${fkbPath}...`);
+    fkbInfo = createEncryptedFkb(packDir, fkbPath, encryptPub, { epoch: Number(epoch) || 1 });
+    console.log(
+      `[fde-kb-builder] Encrypted .fkb ready (keyId=${fkbInfo.keyId}, epoch=${fkbInfo.epoch}, files=${fkbInfo.fileCount})`
+    );
+  }
+
   console.log(`[fde-kb-builder] Done! Pack ready at: ${packDir}`);
-  return { packDir, archivePath, manifest: packManifest };
+  return { packDir, archivePath, fkbPath: fkbInfo?.outputPath || null, fkbInfo, manifest: packManifest };
 }
 
 const isMain = (() => {
@@ -796,6 +819,9 @@ if (isMain) {
   let createTar = false;
   let indexOnly = false;
   let skipMermaidCheck = false;
+  let encrypt = false;
+  let encryptPub = "";
+  let epoch = 1;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === "--out" && args[i + 1]) {
       outDir = args[++i];
@@ -805,13 +831,22 @@ if (isMain) {
       indexOnly = true;
     } else if (args[i] === "--skip-mermaid-check") {
       skipMermaidCheck = true;
+    } else if (args[i] === "--encrypt") {
+      encrypt = true;
+    } else if ((args[i] === "--encrypt-pub" || args[i] === "--pub") && args[i + 1]) {
+      encryptPub = args[++i];
+      encrypt = true;
+    } else if (args[i] === "--epoch" && args[i + 1]) {
+      epoch = Number(args[++i]) || 1;
     } else if (!args[i].startsWith("-")) {
       sourceDir = args[i];
     }
   }
   if (!sourceDir) {
-    console.error("Usage: node bin/fde-kb-build.mjs <kb-source-dir> [--out <pack-dir>] [--tar] [--index-only] [--skip-mermaid-check]");
+    console.error(
+      "Usage: node bin/fde-kb-build.mjs <kb-source-dir> [--out <pack-dir>] [--tar] [--encrypt --encrypt-pub <issuer-public.json>] [--epoch 1] [--index-only] [--skip-mermaid-check]"
+    );
     process.exit(1);
   }
-  await buildPack(sourceDir, { outDir, createTar, indexOnly, skipMermaidCheck });
+  await buildPack(sourceDir, { outDir, createTar, indexOnly, skipMermaidCheck, encrypt, encryptPub, epoch });
 }

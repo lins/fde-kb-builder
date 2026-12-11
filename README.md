@@ -83,7 +83,36 @@ npm run build -- "/path/to/your-kb" --index-only
 | `<kb-source-dir>` | 必填，Markdown 知识库根目录（建议包含 `kb.manifest.json`） |
 | `--out <pack-dir>` | 可选，成品目录输出路径，默认 `<kb-source-dir>/dist/pack` |
 | `--tar` | 可选，额外生成 `<id>-kb-v<version>.tar.gz` 离线分发归档 |
+| `--encrypt --encrypt-pub <issuer-public.json>` | 可选，使用公开加密公钥额外生成单文件 AES-256-GCM 密文包 `<id>-kb-v<version>.fkb`（任意作者可用，无需管理员私钥） |
+| `--epoch <N>` | 可选，密钥代数（默认 `1`），应急轮换时递增可阻断旧 `.lic` 打开新版 `.fkb` |
 | `--index-only` | 可选，只产出 `kb.manifest.json` 和 `rag/`，跳过 VitePress 编译 |
+
+---
+
+## 离线加密打包（`.fkb`）与 PKI 权限分离（`.lic`）
+
+采用标准 PKI 角色分离，**人人都可以装 `fde-kb-builder` 打加密包，但只有持有主私钥的管理员才能签发 `.lic`**：
+
+1. **管理员初始化一次密钥**（主私钥 `issuer-master.key.json` 仅存管理员本机，绝勿入库/外传）：
+   ```bash
+   node bin/fde-kb-license.mjs init --out-dir ./my-issuer-keys --name "FDE Team"
+   ```
+   将生成的公开文件 **`issuer-public.json`** 分发给所有 KB 作者（并在 `dsh-plugin-fde-kb` 中用于构建团队分发版插件）。
+2. **任意 KB 作者打包加密 `.fkb`**（在 DSH「KB 构建器」点右上角 **🔐 加密与授权** 粘贴 `issuer-public.json`，或用命令行）：
+   ```bash
+   npm run build -- "/path/to/your-kb" --encrypt --encrypt-pub /path/to/issuer-public.json
+   # 或直接对已有成品目录加密：
+   node bin/fde-kb-license.mjs encrypt /path/to/dist/pack --pub /path/to/issuer-public.json
+   ```
+3. **管理员为 FDE 机器签发一机一证 `.lic`**（支持在构建器 UI 可视化签发，或 CLI）：
+   ```bash
+   node bin/fde-kb-license.mjs sign \
+     --master ./my-issuer-keys/issuer-master.key.json \
+     --user "张三(FDE012)" \
+     --machine "FDE-XXXX-XXXX-XXXX-XXXX" \
+     --kbs "*" --days 90
+   ```
+   > 1 台设备只需 1 个 `.lic`：后续升级知识库版本或由其他作者新增知识库（`--kbs "*"`）均**无需重签 `.lic`**。
 
 ---
 

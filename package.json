@@ -1,11 +1,12 @@
 {
   "name": "fde-kb-builder",
-  "version": "0.3.0",
-  "description": "FDE 知识库独立构建与发布工具（CLI + DeepSeek Harness 插件双形态）：Markdown 体检修复、VitePress + Mermaid 静态站编译、RAG 语义索引、跨平台 UTF-8 PAX .tar.gz 打包与一键导入。",
+  "version": "0.4.0",
+  "description": "FDE 知识库独立构建与发布工具（CLI + DeepSeek Harness 插件双形态）：Markdown 体检修复、VitePress + Mermaid 静态站编译、RAG 语义索引、跨平台 UTF-8 PAX .tar.gz / AES-256-GCM 密文 .fkb 打包与离线 PKI 授权签发。",
   "type": "module",
   "main": "./index.mjs",
   "bin": {
-    "fde-kb-build": "./bin/fde-kb-build.mjs"
+    "fde-kb-build": "./bin/fde-kb-build.mjs",
+    "fde-kb-license": "./bin/fde-kb-license.mjs"
   },
   "exports": {
     ".": "./index.mjs",

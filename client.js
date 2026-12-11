@@ -142,6 +142,13 @@ window.__ModuleLoader__.load({
 .fkb-b-check { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; cursor: pointer; user-select: none; }
 .fkb-b-kv { font-size: 12.5px; display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; margin-top: 8px; }
 .fkb-b-mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12px; word-break: break-all; }
+.fkb-b-mask { position: fixed; inset: 0; z-index: 9999; background: rgba(15, 23, 42, 0.55); display: flex; align-items: center; justify-content: center; padding: 20px; }
+.fkb-b-modal { width: 580px; max-width: 100%; max-height: 88vh; overflow-y: auto; background: var(--bg-primary, #fff); color: var(--text-primary, #111827); border: 1px solid var(--border-color, #e5e7eb); border-radius: 14px; padding: 20px 22px; box-shadow: 0 24px 60px rgba(0,0,0,0.28); }
+.dark .fkb-b-modal { background: var(--bg-secondary, #1a1d24); border-color: rgba(255,255,255,0.12); color: #f3f4f6; }
+.fkb-b-tabs { display: flex; gap: 6px; margin: 12px 0 14px; border-bottom: 1px solid var(--border-color, #e5e7eb); padding-bottom: 8px; }
+.fkb-b-tab { border: 1px solid transparent; background: transparent; color: var(--text-secondary, #6b7280); padding: 6px 12px; border-radius: 8px; font-size: 13px; cursor: pointer; font-weight: 500; }
+.fkb-b-tab.active { background: #eff6ff; color: #1d4ed8; border-color: #bfdbfe; }
+.dark .fkb-b-tab.active { background: rgba(37, 99, 235, 0.22); color: #93c5fd; border-color: rgba(147, 197, 253, 0.3); }
 `;
 
     function injectStyles(id, css) {
@@ -216,6 +223,377 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function downloadTextFile(filename, text) {
+      const blob = new Blob([text], { type: "application/json;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+
+    function CryptoLicenseModal({ cryptoStatus, onClose, onUpdated, copyText }) {
+      const [tab, setTab] = useState(cryptoStatus?.hasMasterKey ? "admin" : "author");
+      const [pubInput, setPubInput] = useState("");
+      const [issuerName, setIssuerName] = useState("FDE Team");
+      const [masterPath, setMasterPath] = useState("");
+      const [licUser, setLicUser] = useState("");
+      const [licOrg, setLicOrg] = useState("");
+      const [licMachine, setLicMachine] = useState("");
+      const [licKbs, setLicKbs] = useState("*");
+      const [licDays, setLicDays] = useState("90");
+      const [licEpoch, setLicEpoch] = useState("1");
+      const [issued, setIssued] = useState(null);
+      const [busy, setBusy] = useState(false);
+      const [msg, setMsg] = useState("");
+      const [err, setErr] = useState("");
+
+      const savePub = async () => {
+        setBusy(true);
+        setErr("");
+        setMsg("");
+        try {
+          const res = await apiJson("/api/crypto/set-pub", { publicKey: pubInput });
+          onUpdated(res.crypto);
+          setPubInput("");
+          setMsg(`已保存公开加密公钥（keyId=${res.crypto.encryptPubKeyId}），现在可以勾选「加密导出 .fkb」`);
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const initMaster = async () => {
+        setBusy(true);
+        setErr("");
+        setMsg("");
+        try {
+          const res = await apiJson("/api/crypto/init-master", { issuerName });
+          onUpdated(res.status);
+          setMsg(`管理员主私钥已生成并保存在本机：${res.masterKeyPath}（请妥善离线备份，绝勿外传）`);
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const loadMaster = async () => {
+        setBusy(true);
+        setErr("");
+        setMsg("");
+        try {
+          const res = await apiJson("/api/crypto/load-master", { masterKeyPath: masterPath });
+          onUpdated(res.crypto);
+          setMasterPath("");
+          setMsg(`已加载管理员主私钥（keyId=${res.crypto.masterInfo?.keyId}）`);
+        } catch (e) {
+          setErr(e.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      const doSign = async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setErr("");
+        setMsg("");
+        setIssued(null);
+        try {
+          const res = await apiJson("/api/crypto/sign-license", {
+            user: licUser,
+            org: licOrg,
+            machineCode: licMachine,
+            kbs: licKbs,
+            days: Number(licDays) || 90,
+            epoch: Number(licEpoch) || 1,
+          });
+          setIssued(res);
+          setMsg(`已签发离线授权并保存至 ${res.filePath}`);
+        } catch (error) {
+          setErr(error.message);
+        } finally {
+          setBusy(false);
+        }
+      };
+
+      return h(
+        "div",
+        { className: "fkb-b-mask", onClick: onClose },
+        h(
+          "div",
+          { className: "fkb-b-modal", onClick: (e) => e.stopPropagation() },
+          h(
+            "div",
+            { className: "fkb-b-row", style: { justifyContent: "space-between" } },
+            h("h3", { style: { margin: 0, fontSize: 16.5 } }, "🔐 加密打包（.fkb）与离线授权（.lic）"),
+            h("button", { className: "fkb-b-btn", style: { height: 28, fontSize: 12 }, onClick: onClose }, "关闭")
+          ),
+          h(
+            "div",
+            { className: "fkb-b-tabs" },
+            h(
+              "button",
+              { className: `fkb-b-tab${tab === "author" ? " active" : ""}`, onClick: () => { setTab("author"); setErr(""); } },
+              "1. 作者加密公钥（所有人可用）"
+            ),
+            h(
+              "button",
+              { className: `fkb-b-tab${tab === "admin" ? " active" : ""}`, onClick: () => { setTab("admin"); setErr(""); } },
+              "2. 管理员签发 .lic（仅持有主私钥）"
+            )
+          ),
+          err && h("div", { className: "fkb-b-notice err", style: { marginBottom: 10 } }, err),
+          msg && h("div", { className: "fkb-b-notice ok", style: { marginBottom: 10 } }, msg),
+
+          tab === "author"
+            ? h(
+                "div",
+                null,
+                h(
+                  "p",
+                  { style: { fontSize: 12.5, color: "#6b7280", margin: "0 0 10px", lineHeight: 1.55 } },
+                  "任意知识库作者只需配置管理员公开的加密公钥（issuer-public.json 或 RSA PEM），即可把知识库编译为 AES-256-GCM 单文件密文包（.fkb）。作者不持有私钥，无法签发 .lic 也无法解密他人密文包。"
+                ),
+                h(
+                  "div",
+                  { className: "fkb-b-stat-row" },
+                  h(
+                    "span",
+                    { className: `fkb-b-stat ${cryptoStatus?.hasEncryptPub ? "ok" : "warn"}` },
+                    cryptoStatus?.hasEncryptPub
+                      ? `已配置加密公钥 · keyId: ${cryptoStatus.encryptPubKeyId}`
+                      : "尚未配置加密公钥"
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "fkb-b-field", style: { marginBottom: 10 } },
+                  h("label", { className: "fkb-b-label" }, "粘贴 issuer-public.json 内容 / RSA 公钥 PEM / 或本地文件路径"),
+                  h("textarea", {
+                    className: "fkb-b-textarea fkb-b-mono",
+                    style: { minHeight: 110 },
+                    placeholder: "粘贴管理员分发的 issuer-public.json 全文，或粘贴本地文件路径",
+                    value: pubInput,
+                    onChange: (e) => setPubInput(e.target.value),
+                  })
+                ),
+                h(
+                  "div",
+                  { className: "fkb-b-row", style: { justifyContent: "flex-end" } },
+                  h(
+                    "button",
+                    { className: "fkb-b-btn fkb-b-btn-primary", disabled: busy || !pubInput.trim(), onClick: savePub },
+                    busy ? "保存中..." : "保存加密公钥"
+                  )
+                )
+              )
+            : h(
+                "div",
+                null,
+                !cryptoStatus?.hasMasterKey
+                  ? h(
+                      "div",
+                      null,
+                      h(
+                        "p",
+                        { style: { fontSize: 12.5, color: "#6b7280", margin: "0 0 12px", lineHeight: 1.55 } },
+                        "本机尚未加载管理员主私钥（issuer-master.key.json）。仅由管理员在本机初始化一次主私钥并妥善离线保管，普通作者无需此步骤。"
+                      ),
+                      h(
+                        "div",
+                        { className: "fkb-b-card", style: { marginBottom: 12, padding: 14 } },
+                        h("div", { style: { fontWeight: 600, fontSize: 13.5, marginBottom: 8 } }, "方式 A：首次初始化全新管理员主私钥"),
+                        h(
+                          "div",
+                          { className: "fkb-b-row" },
+                          h("input", {
+                            className: "fkb-b-input",
+                            style: { flex: 1 },
+                            placeholder: "签发机构名称（如 FDE Team）",
+                            value: issuerName,
+                            onChange: (e) => setIssuerName(e.target.value),
+                          }),
+                          h(
+                            "button",
+                            { className: "fkb-b-btn fkb-b-btn-primary", disabled: busy, onClick: initMaster },
+                            "生成主私钥"
+                          )
+                        )
+                      ),
+                      h(
+                        "div",
+                        { className: "fkb-b-card", style: { marginBottom: 0, padding: 14 } },
+                        h("div", { style: { fontWeight: 600, fontSize: 13.5, marginBottom: 8 } }, "方式 B：加载本机已有的 issuer-master.key.json"),
+                        h(
+                          "div",
+                          { className: "fkb-b-row" },
+                          h("input", {
+                            className: "fkb-b-input",
+                            style: { flex: 1 },
+                            placeholder: "粘贴本地 issuer-master.key.json 路径",
+                            value: masterPath,
+                            onChange: (e) => setMasterPath(e.target.value),
+                          }),
+                          h(
+                            "button",
+                            { className: "fkb-b-btn", disabled: busy || !masterPath.trim(), onClick: loadMaster },
+                            "加载主私钥"
+                          )
+                        )
+                      )
+                    )
+                  : h(
+                      "div",
+                      null,
+                      h(
+                        "div",
+                        { className: "fkb-b-stat-row" },
+                        h("span", { className: "fkb-b-stat ok" }, `管理员主私钥已就绪 · ${cryptoStatus.masterInfo.issuerName}`),
+                        h("span", { className: "fkb-b-stat fkb-b-mono" }, `keyId: ${cryptoStatus.masterInfo.keyId}`),
+                        cryptoStatus.publicBundle &&
+                          h(
+                            "button",
+                            {
+                              className: "fkb-b-chip",
+                              onClick: () =>
+                                downloadTextFile("issuer-public.json", JSON.stringify(cryptoStatus.publicBundle, null, 2)),
+                            },
+                            "下载公开公钥 (发给作者/打分发版)"
+                          ),
+                        cryptoStatus.publicBundle &&
+                          h(
+                            "button",
+                            {
+                              className: "fkb-b-chip",
+                              onClick: () =>
+                                copyText(JSON.stringify(cryptoStatus.publicBundle, null, 2), "公开公钥 JSON"),
+                            },
+                            "复制公钥 JSON"
+                          )
+                      ),
+                      h(
+                        "form",
+                        { onSubmit: doSign, className: "fkb-b-form", style: { marginTop: 10 } },
+                        h(
+                          "div",
+                          { className: "fkb-b-field" },
+                          h("label", { className: "fkb-b-label" }, "使用人姓名/工号（显示于动态水印）*"),
+                          h("input", {
+                            className: "fkb-b-input",
+                            required: true,
+                            placeholder: "如：张三(FDE012)",
+                            value: licUser,
+                            onChange: (e) => setLicUser(e.target.value),
+                          })
+                        ),
+                        h(
+                          "div",
+                          { className: "fkb-b-field" },
+                          h("label", { className: "fkb-b-label" }, "部门/团队（可选）"),
+                          h("input", {
+                            className: "fkb-b-input",
+                            placeholder: "如：华东交付组",
+                            value: licOrg,
+                            onChange: (e) => setLicOrg(e.target.value),
+                          })
+                        ),
+                        h(
+                          "div",
+                          { className: "fkb-b-field full" },
+                          h("label", { className: "fkb-b-label" }, "FDE 目标设备码（从阅读插件复制）*"),
+                          h("input", {
+                            className: "fkb-b-input fkb-b-mono",
+                            required: true,
+                            placeholder: "FDE-XXXX-XXXX-XXXX-XXXX",
+                            value: licMachine,
+                            onChange: (e) => setLicMachine(e.target.value),
+                          })
+                        ),
+                        h(
+                          "div",
+                          { className: "fkb-b-field" },
+                          h("label", { className: "fkb-b-label" }, "授权知识库（* 通配全部，或逗号分隔 ID）"),
+                          h("input", {
+                            className: "fkb-b-input fkb-b-mono",
+                            value: licKbs,
+                            onChange: (e) => setLicKbs(e.target.value),
+                          })
+                        ),
+                        h(
+                          "div",
+                          { className: "fkb-b-field" },
+                          h("label", { className: "fkb-b-label" }, "有效期（天） / 密钥代数 Epoch"),
+                          h(
+                            "div",
+                            { className: "fkb-b-row" },
+                            h("input", {
+                              className: "fkb-b-input",
+                              type: "number",
+                              min: 1,
+                              max: 3650,
+                              style: { width: 96 },
+                              value: licDays,
+                              onChange: (e) => setLicDays(e.target.value),
+                            }),
+                            h("input", {
+                              className: "fkb-b-input",
+                              type: "number",
+                              min: 1,
+                              style: { width: 76 },
+                              value: licEpoch,
+                              onChange: (e) => setLicEpoch(e.target.value),
+                              title: "密钥代数 Epoch（默认 1，应急轮换时递增）",
+                            })
+                          )
+                        ),
+                        h(
+                          "div",
+                          { className: "fkb-b-field full", style: { alignItems: "flex-end" } },
+                          h(
+                            "button",
+                            { type: "submit", className: "fkb-b-btn fkb-b-btn-primary", disabled: busy },
+                            busy ? "签发中..." : "签发离线 .lic 授权文件"
+                          )
+                        )
+                      ),
+                      issued &&
+                        h(
+                          "div",
+                          { className: "fkb-b-card", style: { marginTop: 12, marginBottom: 0, padding: 12 } },
+                          h(
+                            "div",
+                            { className: "fkb-b-row", style: { justifyContent: "space-between", marginBottom: 6 } },
+                            h("strong", { style: { fontSize: 13 } }, `已签发：${issued.fileName}`),
+                            h(
+                              "button",
+                              {
+                                className: "fkb-b-btn fkb-b-btn-primary",
+                                style: { height: 28, fontSize: 12 },
+                                onClick: () =>
+                                  downloadTextFile(issued.fileName, JSON.stringify(issued.license, null, 2)),
+                              },
+                              "下载 .lic 文件"
+                            )
+                          ),
+                          h("div", { className: "fkb-b-mono", style: { fontSize: 11.5, color: "#6b7280" } }, `本地路径：${issued.filePath}`),
+                          h(
+                            "div",
+                            { style: { fontSize: 12, color: "#6b7280", marginTop: 4 } },
+                            `有效期至 ${issued.summary.expiresAt?.slice(0, 10)} · 授权库：${(issued.summary.kbs || []).join(", ")}`
+                          )
+                        )
+                    )
+              )
+        )
+      );
+    }
+
     function BuilderPage({ ctx, bus }) {
       const [status, setStatus] = useState(null);
       const [sourceDir, setSourceDir] = useState("");
@@ -233,6 +611,9 @@ window.__ModuleLoader__.load({
         writeGitignore: true,
       });
       const [createTar, setCreateTar] = useState(true);
+      const [encryptFkb, setEncryptFkb] = useState(false);
+      const [encryptEpoch, setEncryptEpoch] = useState("1");
+      const [showCryptoModal, setShowCryptoModal] = useState(false);
       const [autoImport, setAutoImport] = useState(true);
       const [indexOnly, setIndexOnly] = useState(false);
       const [job, setJob] = useState(null);
@@ -383,6 +764,8 @@ window.__ModuleLoader__.load({
             createTar,
             indexOnly,
             autoImport: autoImport && !indexOnly,
+            encrypt: encryptFkb,
+            epoch: Number(encryptEpoch) || 1,
           });
           setJob(res.job);
         } catch (e) {
@@ -459,9 +842,22 @@ window.__ModuleLoader__.load({
                 )
               ),
               h(
-                "button",
-                { className: "fkb-b-btn", onClick: openFdeKbPanel },
-                "打开「FDE 知识库」→"
+                "div",
+                { className: "fkb-b-row" },
+                h(
+                  "button",
+                  { className: "fkb-b-btn", onClick: () => setShowCryptoModal(true) },
+                  status?.crypto?.hasMasterKey
+                    ? "🔐 密钥与签发 .lic"
+                    : status?.crypto?.hasEncryptPub
+                    ? `🔐 加密公钥 (${status.crypto.encryptPubKeyId.slice(0, 6)})`
+                    : "🔐 加密与授权"
+                ),
+                h(
+                  "button",
+                  { className: "fkb-b-btn", onClick: openFdeKbPanel },
+                  "打开「FDE 知识库」→"
+                )
               )
             ),
 
@@ -505,7 +901,7 @@ window.__ModuleLoader__.load({
                 h("input", {
                   className: "fkb-b-input",
                   style: { flex: 1, minWidth: 260 },
-                  placeholder: "粘贴本地 Markdown 知识库目录路径（如 /home/lins/文档/本体知识库 或 D:\\kb\\dpi-kb）",
+                  placeholder: "粘贴本地 Markdown 知识库目录路径（如 /path/to/my-kb 或 D:\\kb\\dpi-kb）",
                   value: sourceDir,
                   onChange: (e) => setSourceDir(e.target.value),
                   onKeyDown: (e) => e.key === "Enter" && scanDir(),
@@ -778,8 +1174,40 @@ window.__ModuleLoader__.load({
                     checked: createTar,
                     onChange: (e) => setCreateTar(e.target.checked),
                   }),
-                  "导出 UTF-8 PAX .tar.gz 离线包"
+                  "导出 .tar.gz 明文包"
                 ),
+                h(
+                  "label",
+                  { className: "fkb-b-check" },
+                  h("input", {
+                    type: "checkbox",
+                    checked: encryptFkb,
+                    onChange: (e) => {
+                      const next = e.target.checked;
+                      if (next && !status?.crypto?.hasEncryptPub) {
+                        setShowCryptoModal(true);
+                      }
+                      setEncryptFkb(next);
+                    },
+                  }),
+                  status?.crypto?.hasEncryptPub
+                    ? `加密导出 .fkb 密文包（keyId: ${status.crypto.encryptPubKeyId.slice(0, 8)}）`
+                    : "加密导出 .fkb 密文包（需先配公钥）"
+                ),
+                encryptFkb &&
+                  h(
+                    "label",
+                    { className: "fkb-b-check", title: "密钥代数（默认 1，应急轮换时递增）" },
+                    "Epoch:",
+                    h("input", {
+                      className: "fkb-b-input",
+                      type: "number",
+                      min: 1,
+                      style: { width: 64, height: 28, padding: "0 6px" },
+                      value: encryptEpoch,
+                      onChange: (e) => setEncryptEpoch(e.target.value),
+                    })
+                  ),
                 h(
                   "label",
                   { className: "fkb-b-check" },
@@ -882,6 +1310,42 @@ window.__ModuleLoader__.load({
                       h(
                         "div",
                         { className: "fkb-b-kv" },
+                        job.result.fkbPath &&
+                          h(
+                            React.Fragment,
+                            null,
+                            h("span", { className: "fkb-b-label" }, "加密包 .fkb"),
+                            h(
+                              "span",
+                              { className: "fkb-b-mono" },
+                              `${job.result.fkbPath} (${formatBytes(job.result.fkbSize)} · keyId=${job.result.fkbKeyId || "-"} · epoch=${job.result.fkbEpoch || 1}) `,
+                              h(
+                                "button",
+                                {
+                                  className: "fkb-b-chip",
+                                  style: { marginLeft: 6 },
+                                  onClick: () => copyText(job.result.fkbPath, "加密包路径"),
+                                },
+                                "复制路径"
+                              )
+                            ),
+                            h("span", { className: "fkb-b-label" }, "FKB SHA256"),
+                            h(
+                              "span",
+                              { className: "fkb-b-mono" },
+                              job.result.fkbSha256 || "-",
+                              job.result.fkbSha256 &&
+                                h(
+                                  "button",
+                                  {
+                                    className: "fkb-b-chip",
+                                    style: { marginLeft: 6 },
+                                    onClick: () => copyText(job.result.fkbSha256, "FKB SHA256"),
+                                  },
+                                  "复制"
+                                )
+                            )
+                          ),
                         job.result.archivePath &&
                           h(
                             React.Fragment,
@@ -936,7 +1400,14 @@ window.__ModuleLoader__.load({
                 )
             )
           )
-        )
+        ),
+        showCryptoModal &&
+          h(CryptoLicenseModal, {
+            cryptoStatus: status?.crypto,
+            onClose: () => setShowCryptoModal(false),
+            onUpdated: (nextCrypto) => setStatus((prev) => (prev ? { ...prev, crypto: nextCrypto } : prev)),
+            copyText,
+          })
       );
     }
 

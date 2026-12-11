@@ -15,6 +15,15 @@ import {
   resolveKbDir,
   stripOuterQuotes,
 } from "./audit.mjs";
+import {
+  extractPublicBundle,
+  generateIssuerKeypair,
+  inspectLicense,
+  loadEncryptPublicKey,
+  loadMasterKey,
+  readFkbHeader,
+  signLicense,
+} from "./fkb-crypto.mjs";
 
 const DEFAULT_DATA_DIR = path.join(os.homedir(), ".dsh", "fde-kb-builder");
 const DEFAULT_FDE_KB_HOME = path.join(os.homedir(), ".dsh", "fde-kb");
@@ -94,11 +103,159 @@ export function createBuilderService({
   fdeKbHome = DEFAULT_FDE_KB_HOME,
 } = {}) {
   const historyFile = path.join(dataDir, "history.json");
+  const cryptoConfigFile = path.join(dataDir, "crypto.json");
+  const defaultKeysDir = path.join(dataDir, "keys");
   const version = readPkgVersion();
   const jobs = new Map();
   const childProcs = new Map();
   const sseClients = new Set();
   let activeJobId = null;
+
+  function loadCryptoConfig() {
+    try {
+      if (fs.existsSync(cryptoConfigFile)) {
+        const parsed = JSON.parse(fs.readFileSync(cryptoConfigFile, "utf8"));
+        if (parsed && typeof parsed === "object") return parsed;
+      }
+    } catch {}
+    return { encryptPubPath: "", masterKeyPath: "" };
+  }
+
+  function saveCryptoConfig(patch) {
+    const next = { ...loadCryptoConfig(), ...patch, updatedAt: new Date().toISOString() };
+    fs.mkdirSync(dataDir, { recursive: true });
+    fs.writeFileSync(cryptoConfigFile, JSON.stringify(next, null, 2), "utf8");
+    return next;
+  }
+
+  function getCryptoStatus() {
+    const cfg = loadCryptoConfig();
+    let pubInfo = null;
+    let publicBundle = null;
+    if (cfg.encryptPubPath && fs.existsSync(cfg.encryptPubPath)) {
+      try {
+        const raw = fs.readFileSync(cfg.encryptPubPath, "utf8").trim();
+        pubInfo = loadEncryptPublicKey(raw);
+        if (raw.startsWith("{")) {
+          const parsed = JSON.parse(raw);
+          if (parsed.encPublicKeyPem && parsed.signPublicKeyPem) {
+            publicBundle = extractPublicBundle(parsed);
+          }
+        }
+      } catch {}
+    }
+
+    let masterInfo = null;
+    if (cfg.masterKeyPath && fs.existsSync(cfg.masterKeyPath)) {
+      try {
+        const master = loadMasterKey(cfg.masterKeyPath);
+        masterInfo = {
+          issuerName: master.issuerName || "FDE KB Issuer",
+          keyId: master.keyId,
+          signKeyId: master.signKeyId,
+          createdAt: master.createdAt || "",
+          masterKeyPath: cfg.masterKeyPath,
+        };
+        if (!publicBundle) publicBundle = extractPublicBundle(master);
+        if (!pubInfo) pubInfo = { encPublicKeyPem: master.encPublicKeyPem, keyId: master.keyId };
+      } catch {}
+    }
+
+    return {
+      hasEncryptPub: Boolean(pubInfo),
+      encryptPubKeyId: pubInfo?.keyId || "",
+      encryptPubPath: cfg.encryptPubPath || "",
+      hasMasterKey: Boolean(masterInfo),
+      masterInfo,
+      publicBundle,
+    };
+  }
+
+  function setEncryptPublicKey(rawOrPath) {
+    const parsed = loadEncryptPublicKey(rawOrPath);
+    const trimmed = stripOuterQuotes(rawOrPath);
+    fs.mkdirSync(defaultKeysDir, { recursive: true });
+    const savedPubPath = path.join(defaultKeysDir, "author-encrypt-public.json");
+    let contentToWrite = "";
+    if (trimmed.startsWith("{")) {
+      const obj = JSON.parse(trimmed);
+      contentToWrite = JSON.stringify(
+        obj.signPublicKeyPem ? extractPublicBundle(obj) : { keyId: parsed.keyId, encPublicKeyPem: parsed.encPublicKeyPem },
+        null,
+        2
+      );
+    } else if (!trimmed.includes("BEGIN PUBLIC KEY") && fs.existsSync(trimmed)) {
+      const raw = fs.readFileSync(trimmed, "utf8").trim();
+      if (raw.startsWith("{")) {
+        const obj = JSON.parse(raw);
+        contentToWrite = JSON.stringify(
+          obj.signPublicKeyPem ? extractPublicBundle(obj) : { keyId: parsed.keyId, encPublicKeyPem: parsed.encPublicKeyPem },
+          null,
+          2
+        );
+      } else {
+        contentToWrite = JSON.stringify({ keyId: parsed.keyId, encPublicKeyPem: parsed.encPublicKeyPem }, null, 2);
+      }
+    } else {
+      contentToWrite = JSON.stringify({ keyId: parsed.keyId, encPublicKeyPem: parsed.encPublicKeyPem }, null, 2);
+    }
+    fs.writeFileSync(savedPubPath, contentToWrite, "utf8");
+    saveCryptoConfig({ encryptPubPath: savedPubPath });
+    return getCryptoStatus();
+  }
+
+  function initAdminMasterKey({ issuerName = "FDE KB Issuer", outDir = "", force = false } = {}) {
+    const targetDir = stripOuterQuotes(outDir) ? path.resolve(stripOuterQuotes(outDir)) : defaultKeysDir;
+    fs.mkdirSync(targetDir, { recursive: true });
+    const masterPath = path.join(targetDir, "issuer-master.key.json");
+    const pubPath = path.join(targetDir, "issuer-public.json");
+    if (fs.existsSync(masterPath) && !force) {
+      throw new Error(`主私钥文件已存在（${masterPath}），为防覆盖已阻止。如需加载请使用「加载已有主私钥」`);
+    }
+    const { master, pub } = generateIssuerKeypair({ issuerName });
+    fs.writeFileSync(masterPath, JSON.stringify(master, null, 2), { encoding: "utf8", mode: 0o600 });
+    fs.writeFileSync(pubPath, JSON.stringify(pub, null, 2), "utf8");
+    fs.writeFileSync(path.join(targetDir, "encrypt-public.pem"), pub.encPublicKeyPem, "utf8");
+    fs.writeFileSync(path.join(targetDir, "verify-public.pem"), pub.signPublicKeyPem, "utf8");
+    saveCryptoConfig({ masterKeyPath: masterPath, encryptPubPath: pubPath });
+    return {
+      masterKeyPath: masterPath,
+      publicBundlePath: pubPath,
+      status: getCryptoStatus(),
+    };
+  }
+
+  function loadAdminMasterKey(masterPathInput) {
+    const p = path.resolve(stripOuterQuotes(masterPathInput));
+    if (!fs.existsSync(p)) throw new Error(`找不到主私钥文件：${p}`);
+    const master = loadMasterKey(p);
+    const pub = extractPublicBundle(master);
+    fs.mkdirSync(defaultKeysDir, { recursive: true });
+    const pubPath = path.join(defaultKeysDir, "issuer-public.json");
+    fs.writeFileSync(pubPath, JSON.stringify(pub, null, 2), "utf8");
+    saveCryptoConfig({ masterKeyPath: p, encryptPubPath: pubPath });
+    return getCryptoStatus();
+  }
+
+  function signAdminLicense({ user, org = "", machineCode, kbs = "*", days = 90, epoch = 1, note = "", outDir = "" } = {}) {
+    const cfg = loadCryptoConfig();
+    if (!cfg.masterKeyPath || !fs.existsSync(cfg.masterKeyPath)) {
+      throw new Error("本机未加载管理员主私钥（issuer-master.key.json），无法签发离线授权");
+    }
+    const lic = signLicense(cfg.masterKeyPath, { user, org, machineCode, kbs, days, epoch, note });
+    const safeUser = String(user || "user").replace(/[^a-zA-Z0-9\u4e00-\u9fff_-]+/g, "_");
+    const fileName = `${safeUser}-${lic.payload.machineCode.slice(-4)}-${lic.payload.expiresAt.slice(0, 10)}.lic`;
+    const saveDir = stripOuterQuotes(outDir) ? path.resolve(stripOuterQuotes(outDir)) : path.join(dataDir, "issued-licenses");
+    fs.mkdirSync(saveDir, { recursive: true });
+    const filePath = path.join(saveDir, fileName);
+    fs.writeFileSync(filePath, JSON.stringify(lic, null, 2), "utf8");
+    return {
+      fileName,
+      filePath,
+      license: lic,
+      summary: inspectLicense(lic),
+    };
+  }
 
   function loadHistory() {
     try {
@@ -227,6 +384,9 @@ export function createBuilderService({
     indexOnly = false,
     skipMermaidCheck = false,
     autoImport = false,
+    encrypt = false,
+    encryptPub = "",
+    epoch = 1,
   } = {}) {
     if (activeJobId) {
       const running = jobs.get(activeJobId);
@@ -240,12 +400,40 @@ export function createBuilderService({
       ? path.resolve(stripOuterQuotes(outDir))
       : path.join(sourceDir, "dist", "pack");
 
+    let resolvedEncryptPubPath = "";
+    if (encrypt) {
+      const directPub = stripOuterQuotes(encryptPub);
+      if (directPub) {
+        if (directPub.startsWith("{") || directPub.includes("BEGIN PUBLIC KEY")) {
+          const st = setEncryptPublicKey(directPub);
+          resolvedEncryptPubPath = st.encryptPubPath;
+        } else {
+          loadEncryptPublicKey(directPub);
+          resolvedEncryptPubPath = path.resolve(directPub);
+        }
+      } else {
+        const st = getCryptoStatus();
+        if (!st.hasEncryptPub || !st.encryptPubPath) {
+          throw new Error("勾选了加密导出 .fkb，但尚未配置公开加密公钥（请在「🔐 密钥与授权」中导入 issuer-public.json）");
+        }
+        resolvedEncryptPubPath = st.encryptPubPath;
+      }
+    }
+
     const id = `job-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
     const job = {
       id,
       status: "running",
       sourceDir,
-      options: { outDir: resolvedOutDir, createTar: Boolean(createTar), indexOnly: Boolean(indexOnly), skipMermaidCheck: Boolean(skipMermaidCheck), autoImport: Boolean(autoImport) },
+      options: {
+        outDir: resolvedOutDir,
+        createTar: Boolean(createTar),
+        indexOnly: Boolean(indexOnly),
+        skipMermaidCheck: Boolean(skipMermaidCheck),
+        autoImport: Boolean(autoImport),
+        encrypt: Boolean(encrypt),
+        epoch: Math.max(1, Number(epoch) || 1),
+      },
       startedAt: new Date().toISOString(),
       finishedAt: null,
       error: null,
@@ -271,8 +459,13 @@ export function createBuilderService({
     if (createTar) cliArgs.push("--tar");
     if (indexOnly) cliArgs.push("--index-only");
     if (skipMermaidCheck) cliArgs.push("--skip-mermaid-check");
+    if (encrypt && resolvedEncryptPubPath) {
+      cliArgs.push("--encrypt", "--encrypt-pub", resolvedEncryptPubPath, "--epoch", String(job.options.epoch));
+    }
 
-    pushLog(`[builder] Starting: node bin/fde-kb-build.mjs ${sourceDir}${createTar ? " --tar" : ""}${indexOnly ? " --index-only" : ""}`);
+    pushLog(
+      `[builder] Starting: node bin/fde-kb-build.mjs ${sourceDir}${createTar ? " --tar" : ""}${encrypt ? ` --encrypt --epoch ${job.options.epoch}` : ""}${indexOnly ? " --index-only" : ""}`
+    );
     broadcast({ type: "job:update", job: publicJob(job) });
 
     job._donePromise = new Promise((resolve) => {
@@ -322,6 +515,11 @@ export function createBuilderService({
           let archivePath = null;
           let archiveSize = 0;
           let archiveSha256 = null;
+          let fkbPath = null;
+          let fkbSize = 0;
+          let fkbSha256 = null;
+          let fkbKeyId = null;
+          let fkbEpoch = null;
 
           if (createTar && manifest?.id) {
             const candidate = path.join(
@@ -332,6 +530,23 @@ export function createBuilderService({
               archivePath = candidate;
               archiveSize = fs.statSync(candidate).size;
               archiveSha256 = sha256File(candidate);
+            }
+          }
+
+          if (encrypt && manifest?.id) {
+            const fkbCandidate = path.join(
+              path.dirname(resolvedOutDir),
+              `${manifest.id}-kb-v${manifest.version || "0.1.0"}.fkb`
+            );
+            if (fs.existsSync(fkbCandidate)) {
+              fkbPath = fkbCandidate;
+              fkbSize = fs.statSync(fkbCandidate).size;
+              fkbSha256 = sha256File(fkbCandidate);
+              try {
+                const { header } = readFkbHeader(fkbCandidate);
+                fkbKeyId = header.keyId;
+                fkbEpoch = header.epoch;
+              } catch {}
             }
           }
 
@@ -349,6 +564,11 @@ export function createBuilderService({
             archivePath,
             archiveSize,
             archiveSha256,
+            fkbPath,
+            fkbSize,
+            fkbSha256,
+            fkbKeyId,
+            fkbEpoch,
             imported,
           };
           job.finishedAt = new Date().toISOString();
@@ -409,6 +629,7 @@ export function createBuilderService({
       activeJob,
       recentJobs,
       recentProjects: loadHistory(),
+      crypto: getCryptoStatus(),
     };
   }
 
@@ -503,8 +724,78 @@ export function createBuilderService({
           indexOnly: Boolean(body.indexOnly),
           skipMermaidCheck: Boolean(body.skipMermaidCheck),
           autoImport: Boolean(body.autoImport),
+          encrypt: Boolean(body.encrypt),
+          encryptPub: body.encryptPub || "",
+          epoch: body.epoch || 1,
         });
         return sendJson(res, 202, { ok: true, job });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+      }
+    }
+
+    if (subPath === "/api/crypto/status" && method === "GET") {
+      return sendJson(res, 200, { ok: true, crypto: getCryptoStatus() });
+    }
+
+    if (subPath === "/api/crypto/set-pub" && method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const cryptoStatus = setEncryptPublicKey(body.publicKey || body.path || "");
+        return sendJson(res, 200, { ok: true, crypto: cryptoStatus });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+      }
+    }
+
+    if (subPath === "/api/crypto/init-master" && method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const out = initAdminMasterKey({
+          issuerName: body.issuerName || "FDE KB Issuer",
+          outDir: body.outDir || "",
+          force: Boolean(body.force),
+        });
+        return sendJson(res, 200, { ok: true, ...out });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+      }
+    }
+
+    if (subPath === "/api/crypto/load-master" && method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const cryptoStatus = loadAdminMasterKey(body.masterKeyPath || "");
+        return sendJson(res, 200, { ok: true, crypto: cryptoStatus });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+      }
+    }
+
+    if (subPath === "/api/crypto/sign-license" && method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const out = signAdminLicense({
+          user: body.user,
+          org: body.org,
+          machineCode: body.machineCode,
+          kbs: body.kbs,
+          days: body.days,
+          epoch: body.epoch,
+          note: body.note,
+          outDir: body.outDir,
+        });
+        return sendJson(res, 200, { ok: true, ...out });
+      } catch (err) {
+        return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
+      }
+    }
+
+    if (subPath === "/api/crypto/inspect-license" && method === "POST") {
+      try {
+        const body = await readJsonBody(req);
+        const info = inspectLicense(body.license || body.path || "");
+        return sendJson(res, 200, { ok: true, info });
       } catch (err) {
         return sendJson(res, 400, { ok: false, error: err?.message || String(err) });
       }
@@ -550,6 +841,11 @@ export function createBuilderService({
     runBuildAndWait,
     cancelJob,
     importPackToFdeKb,
+    getCryptoStatus,
+    setEncryptPublicKey,
+    initAdminMasterKey,
+    loadAdminMasterKey,
+    signAdminLicense,
     getJob: (id) => publicJob(jobs.get(id)),
     getStatus,
   };
